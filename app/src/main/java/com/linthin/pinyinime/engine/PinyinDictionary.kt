@@ -61,6 +61,15 @@ class PinyinDictionary(context: Context) : DictionaryLookup {
 
     override fun singles(pinyin: String): List<DictEntry> = index?.singles(pinyin).orEmpty()
 
+    override fun exactDigits(digits: String): List<DictEntry> =
+        index?.exactDigits(digits).orEmpty()
+
+    override fun prefixDigits(digits: String, limit: Int): List<DictEntry> =
+        index?.prefixDigits(digits, limit).orEmpty()
+
+    override val maxDigitLength: Int
+        get() = index?.maxDigitLength ?: 0
+
     companion object {
         private const val TAG = "PinyinDictionary"
     }

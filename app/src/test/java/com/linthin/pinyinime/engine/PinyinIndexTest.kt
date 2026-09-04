@@ -90,4 +90,52 @@ class PinyinIndexTest {
         // singles = single-character words only
         assertEquals(listOf("把", "吧", "爸"), index.singles("ba").map { it.word })
     }
+
+    // ---- T9 digit lookups ----
+
+    private val t9Entries = listOf(
+        DictEntry("zhong", "中", 10000),
+        DictEntry("zhongguo", "中国", 9000),
+        DictEntry("zong", "总", 7000),
+        DictEntry("cuo", "错", 5000),
+        DictEntry("ba", "八", 8000),
+        DictEntry("a", "八", 1000)
+    )
+
+    @Test
+    fun exactDigitsReturnsEntriesWhoseKeypadSequenceEqualsDigits() {
+        val index = PinyinIndex(t9Entries)
+        assertEquals(listOf("总"), index.exactDigits("9664").map { it.word })
+        assertEquals(listOf("中"), index.exactDigits("94664").map { it.word })
+        assertEquals(emptyList<DictEntry>(), index.exactDigits("999"))
+    }
+
+    @Test
+    fun prefixDigitsScansAllKeysAndKeepsHighestFrequencyPerWord() {
+        val index = PinyinIndex(t9Entries)
+        // "94" is a prefix of zhong(94664) and zhongguo(94664486)
+        val results = index.prefixDigits("94", 40)
+        assertEquals(listOf("中", "中国"), results.map { it.word })
+        // same word 八 under two pinyins (a->2, ba->22): dedup keeps the highest freq
+        val ba = index.prefixDigits("2", 40)
+        assertEquals(1, ba.count { it.word == "八" })
+        assertEquals(8000, ba.first { it.word == "八" }.frequency)
+    }
+
+    @Test
+    fun prefixDigitsEmptyInputOrNonPositiveLimitReturnsEmpty() {
+        val index = PinyinIndex(t9Entries)
+        assertTrue(index.prefixDigits("", 10).isEmpty())
+        assertTrue(index.prefixDigits("9", 0).isEmpty())
+        assertTrue(index.prefixDigits("9", -1).isEmpty())
+    }
+
+    @Test
+    fun prefixDigitsRespectsLimit() {
+        val index = PinyinIndex(t9Entries)
+        val results = index.prefixDigits("9", 2)
+        assertEquals(2, results.size)
+        // highest first: 中(10000) then 中国(9000); 总(7000) falls outside
+        assertEquals(listOf("中", "中国"), results.map { it.word })
+    }
 }

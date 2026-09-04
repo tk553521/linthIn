@@ -18,6 +18,14 @@ class PinyinEngineTest {
 
             override fun singles(pinyin: String): List<DictEntry> = index.singles(pinyin)
 
+            override fun exactDigits(digits: String): List<DictEntry> =
+                index.exactDigits(digits)
+
+            override fun prefixDigits(digits: String, limit: Int): List<DictEntry> =
+                index.prefixDigits(digits, limit)
+
+            override val maxDigitLength: Int get() = index.maxDigitLength
+
             override val maxPinyinLength: Int get() = index.maxPinyinLength
         }
 
@@ -140,5 +148,64 @@ class PinyinEngineTest {
             "queried key length ${counting.maxQueriedKeyLength} exceeds dict max ${counting.maxPinyinLength}",
             counting.maxQueriedKeyLength <= counting.maxPinyinLength
         )
+    }
+
+    // ---- T9 keypad search ----
+
+    private val t9Dict = dict(
+        Triple("nihao", "你好", 9000),
+        Triple("ni", "你", 9000),
+        Triple("hao", "好", 8000),
+        Triple("zhong", "中", 10000),
+        Triple("zhongguo", "中国", 9000),
+        Triple("zong", "总", 7000),
+        Triple("cuo", "错", 5000)
+    )
+
+    @Test
+    fun t9FindsExactWordsByDigitSequence() {
+        val engine = PinyinEngine(t9Dict, noUserScore)
+        // nihao -> 64426
+        val hello = candidate(engine.searchT9("64426"), "你好")
+        assertEquals(5, hello?.matchedLength)
+        // zhongguo -> 94664486
+        val china = candidate(engine.searchT9("94664486"), "中国")
+        assertEquals(8, china?.matchedLength)
+    }
+
+    @Test
+    fun t9PrefixMatchConsumesOnlyTypedDigits() {
+        val engine = PinyinEngine(t9Dict, noUserScore)
+        // typed "644" is a digit-prefix of nihao(64426): consumes 3 digits
+        val hello = candidate(engine.searchT9("644"), "你好")
+        assertEquals(3, hello?.matchedLength)
+    }
+
+    @Test
+    fun t9SameWordKeepsLongestMatchedLength() {
+        val engine = PinyinEngine(t9Dict, noUserScore)
+        // "94" is a prefix of zhong(94664) AND zhongguo(94664486); 中国 keeps 2,
+        // then typing "94664486" upgrades 中国 to 8.
+        assertEquals(2, candidate(engine.searchT9("94"), "中国")?.matchedLength)
+        assertEquals(8, candidate(engine.searchT9("94664486"), "中国")?.matchedLength)
+    }
+
+    @Test
+    fun t9AllCandidatesWithinInputBounds() {
+        val engine = PinyinEngine(t9Dict, noUserScore)
+        for (input in listOf("9", "94", "644", "64426", "94664486")) {
+            val results = engine.searchT9(input)
+            assertTrue(
+                "out-of-bounds matchedLength for digits=$input: $results",
+                results.all { it.matchedLength in 1..input.length }
+            )
+        }
+    }
+
+    @Test
+    fun t9EmptyOrNonDigitInputReturnsEmpty() {
+        val engine = PinyinEngine(t9Dict, noUserScore)
+        assertTrue(engine.searchT9("").isEmpty())
+        assertTrue(engine.searchT9("a?c").isEmpty())
     }
 }

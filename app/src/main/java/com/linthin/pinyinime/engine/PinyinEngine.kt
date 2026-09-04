@@ -136,6 +136,44 @@ class PinyinEngine(
     }
 
     /**
+     * T9 keypad prediction: matches the typed digit sequence against the
+     * digit mapping of every dictionary key (exact + prefix). matchedLength
+     * is the number of consumed digits. User frequency boosts apply with the
+     * real pinyin of the hit entry.
+     */
+    fun searchT9(digits: String, limit: Int = 30): List<Candidate> {
+        val input = digits.filter { it in '0'..'9' }
+        if (input.isEmpty()) return emptyList()
+
+        val collected = LinkedHashMap<String, Candidate>()
+
+        fun addAll(entries: List<DictEntry>, matchedLen: Int) {
+            val len = matchedLen.coerceIn(1, input.length)
+            for (e in entries) {
+                val score = e.frequency + userDictionary.score(e.word, e.pinyin) * 50
+                val existing = collected[e.word]
+                val shouldReplace = existing == null ||
+                    score > existing.frequency ||
+                    (score == existing.frequency && len > existing.matchedLength)
+                if (shouldReplace) {
+                    collected[e.word] = Candidate(e.word, e.pinyin, score, len)
+                }
+            }
+        }
+
+        addAll(dictionary.exactDigits(input), input.length)
+        addAll(dictionary.prefixDigits(input, limit), input.length)
+
+        return collected.values
+            .sortedWith(
+                compareByDescending<Candidate> { it.matchedLength }
+                    .thenByDescending { it.frequency }
+                    .thenBy { it.word.length }
+            )
+            .take(limit)
+    }
+
+    /**
      * Greedy left-to-right segmentation into valid syllables.
      * For incomplete trailing letters, keep them as a remainder prefix.
      */

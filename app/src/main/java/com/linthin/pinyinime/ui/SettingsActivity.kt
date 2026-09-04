@@ -8,6 +8,7 @@ import androidx.appcompat.widget.SwitchCompat
 import com.google.android.material.button.MaterialButton
 import com.linthin.pinyinime.R
 import com.linthin.pinyinime.engine.UserDictionary
+import com.linthin.pinyinime.engine.UserPhrases
 import com.linthin.pinyinime.prefs.ImePrefs
 
 class SettingsActivity : AppCompatActivity() {
@@ -45,6 +46,7 @@ class SettingsActivity : AppCompatActivity() {
                 .setMessage(R.string.clear_user_dict_message)
                 .setPositiveButton(R.string.clear_user_dict_confirm) { _, _ ->
                     UserDictionary.get(this).clear()
+                    UserPhrases.get(this).clear()
                     Toast.makeText(this, R.string.pref_cleared, Toast.LENGTH_SHORT).show()
                 }
                 .setNegativeButton(R.string.clear_user_dict_cancel, null)

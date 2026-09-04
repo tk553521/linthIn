@@ -16,8 +16,11 @@ import androidx.recyclerview.widget.RecyclerView
 import com.linthin.pinyinime.engine.Candidate
 import com.linthin.pinyinime.engine.PinyinDictionary
 import com.linthin.pinyinime.engine.PinyinEngine
+import com.linthin.pinyinime.engine.SentenceComposer
 import com.linthin.pinyinime.engine.T9Map
 import com.linthin.pinyinime.engine.UserDictionary
+import com.linthin.pinyinime.engine.UserPhraseCore
+import com.linthin.pinyinime.engine.UserPhrases
 import com.linthin.pinyinime.keyboard.CandidateAdapter
 import com.linthin.pinyinime.keyboard.KeyDef
 import com.linthin.pinyinime.keyboard.KeyType
@@ -63,6 +66,10 @@ class PinyinImeService : InputMethodService(),
      */
     private val composing = StringBuilder()
 
+    // Whole-sentence composition (连打) + user phrase memory (长句/高频词).
+    private var sentenceComposer: SentenceComposer? = null
+    private var userPhrases: UserPhrases? = null
+
     private var candidates: List<Candidate> = emptyList()
     private var chineseMode: Boolean = true
     private var shiftOn: Boolean = false
@@ -95,12 +102,15 @@ class PinyinImeService : InputMethodService(),
         userDictionary = UserDictionary.get(this)
         engine = PinyinEngine(dictionary, userDictionary)
         engine.fuzzyEnabled = prefs.fuzzyPinyin
+        sentenceComposer = SentenceComposer(dictionary, userDictionary)
+        userPhrases = UserPhrases.get(this)
         prefs.register(this)
     }
 
     override fun onDestroy() {
         prefs.unregister(this)
         userDictionary.flush()
+        userPhrases?.flush()
         super.onDestroy()
     }
 
@@ -505,21 +515,81 @@ class PinyinImeService : InputMethodService(),
             clearInternalComposingState()
             return
         }
-        candidates = if (keyboardView?.board == KeyboardView.Board.T9) {
-            engine.searchT9(composing.toString())
+        val raw = composing.toString()
+        val isT9 = keyboardView?.board == KeyboardView.Board.T9
+
+        // Layer 0 — remembered sentences: an exact previous match for this
+        // very key sequence comes back first (长句/高频句记忆). The memory
+        // key is always the digit mapping so both boards share it.
+        var combined: List<Candidate> = emptyList()
+        val phraseKey = phraseKeyFor(raw)
+        val phrases = if (learningAllowed) {
+            userPhrases?.lookup(phraseKey)
         } else {
-            engine.search(composing.toString())
+            null
         }
+        if (!phrases.isNullOrEmpty()) {
+            combined = phrases.map { p ->
+                Candidate(
+                    word = p.text,
+                    pinyin = p.pinyin,
+                    frequency = p.weight,
+                    matchedLength = raw.length
+                )
+            }
+        }
+
+        // Layer 1 — whole-sentence composition, Layer 2 — per-word search.
+        val sentences = if (isT9) sentenceComposer?.composeT9(raw).orEmpty()
+        else sentenceComposer?.composePinyin(raw).orEmpty()
+        val sentenceCandidates = sentences.map { s ->
+            Candidate(
+                word = s.text,
+                pinyin = s.pinyin,
+                frequency = ((s.score + 100.0) * 1000.0).toInt(),
+                matchedLength = s.matchedLength
+            )
+        }
+        val wordCandidates = if (isT9) engine.searchT9(raw) else engine.search(raw)
+        // Remembered first, then full-coverage sentence paths, then
+        // word-level fallbacks — memory never hides dictionary candidates.
+        combined = mergeCandidates(
+            combined,
+            sentenceCandidates.filter { it.matchedLength >= raw.length } +
+                sentenceCandidates.filterNot { it.matchedLength >= raw.length },
+            wordCandidates
+        )
+        candidates = combined
+
         val display = if (prefs.showComposing) {
-            if (keyboardView?.board == KeyboardView.Board.T9) composing.toString()
-            else engine.formatComposing(composing.toString())
+            if (isT9) raw else engine.formatComposing(raw)
         } else {
-            composing.toString()
+            raw
         }
         setComposingToIc(display)
         updateComposingUi()
         updateCandidatesUi()
     }
+
+    /** Merges candidate layers, keeping the first (strongest) per text. */
+    private fun mergeCandidates(
+        remembered: List<Candidate>,
+        sentences: List<Candidate>,
+        words: List<Candidate>
+    ): List<Candidate> {
+        if (remembered.isEmpty() && sentences.isEmpty()) return words
+        val out = LinkedHashMap<String, Candidate>()
+        for (c in remembered) out[c.word] = c
+        for (c in sentences) if (!out.containsKey(c.word)) out[c.word] = c
+        for (c in words) if (!out.containsKey(c.word)) out[c.word] = c
+        return out.values.toList()
+    }
+
+    /** Memory key for the current buffer: T9 digits on the T9 board, the
+     *  buffer's digit mapping on the letter board (shared memory space). */
+    private fun phraseKeyFor(buffer: String): String =
+        if (keyboardView?.board == KeyboardView.Board.T9) buffer
+        else T9Map.toDigits(buffer)
 
     private fun commitCandidate(candidate: Candidate) {
         val word = candidate.word
@@ -533,6 +603,17 @@ class PinyinImeService : InputMethodService(),
         // Only learn after a successful commit, and never for sensitive fields.
         if (learningAllowed) {
             userDictionary.boost(word, candidate.pinyin)
+            // Whole-sentence/multi-char commits are memorized under their
+            // digit sequence, so the same key sequence recalls the sentence
+            // first next time (长句记忆). Both boards map to digits so the
+            // memory is shared; single-character commits stay with the word
+            // engine (word.length + MIN_KEY_DIGITS gate both).
+            val digits = phraseKeyFor(composing.toString())
+            if (word.length >= 2 && digits.length >= UserPhraseCore.MIN_KEY_DIGITS) {
+                val learnedPinyin = candidate.pinyin.replace("'", "")
+                userPhrases?.learn(digits, learnedPinyin, word)
+                userPhrases?.schedulePersist()
+            }
         }
 
         if (matched >= composing.length) {

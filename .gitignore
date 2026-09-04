@@ -1,0 +1,19 @@
+# Build artifacts
+.gradle/
+build/
+local.properties
+
+# Android toolchains (downloaded SDK tooling)
+.toolchains/
+
+# Signing material — NEVER commit
+bin/*.keystore
+*.jks
+
+# Deliverables
+dist/
+
+# IDE
+.idea/
+*.iml
+.vscode/

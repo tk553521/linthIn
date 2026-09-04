@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Landscape / split-screen: keep the candidate grid compact so the
+         bottom space/enter row stays visible. -->
+    <dimen name="candidate_grid_height">120dp</dimen>
+</resources>

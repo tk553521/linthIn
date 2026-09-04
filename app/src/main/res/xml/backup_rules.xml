@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Device-to-device full backup rules. allowBackup=false already disables
+     backup wholesale; these rules are declared explicitly and exclude all
+     local data (especially the learned user-frequency dictionary) in case
+     backup is ever re-enabled. -->
+<full-backup-content>
+    <exclude domain="sharedpref" path="." />
+    <exclude domain="database" path="." />
+    <exclude domain="file" path="." />
+    <exclude domain="external" path="." />
+</full-backup-content>

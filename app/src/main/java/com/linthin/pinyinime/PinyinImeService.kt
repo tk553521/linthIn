@@ -1,0 +1,666 @@
+package com.linthin.pinyinime
+
+import android.annotation.SuppressLint
+import android.content.SharedPreferences
+import android.inputmethodservice.InputMethodService
+import android.text.InputType
+import android.view.KeyEvent
+import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import android.widget.ImageButton
+import android.widget.TextView
+import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import com.linthin.pinyinime.engine.Candidate
+import com.linthin.pinyinime.engine.PinyinDictionary
+import com.linthin.pinyinime.engine.PinyinEngine
+import com.linthin.pinyinime.engine.UserDictionary
+import com.linthin.pinyinime.keyboard.CandidateAdapter
+import com.linthin.pinyinime.keyboard.KeyDef
+import com.linthin.pinyinime.keyboard.KeyType
+import com.linthin.pinyinime.keyboard.KeyboardView
+import com.linthin.pinyinime.prefs.ImePrefs
+
+/**
+ * Main InputMethodService implementing a full-pinyin Chinese IME.
+ *
+ * Features:
+ * - Full pinyin composing + candidate bar
+ * - CN/EN mode switch
+ * - QWERTY letter board + symbol boards
+ * - Shift / caps lock
+ * - Space to commit first candidate
+ * - Enter to commit raw pinyin or editor action
+ * - User frequency learning
+ * - Fuzzy pinyin (optional)
+ */
+class PinyinImeService : InputMethodService(),
+    KeyboardView.Listener,
+    SharedPreferences.OnSharedPreferenceChangeListener {
+
+    private lateinit var prefs: ImePrefs
+    private lateinit var dictionary: PinyinDictionary
+    private lateinit var userDictionary: UserDictionary
+    private lateinit var engine: PinyinEngine
+
+    private var inputView: View? = null
+    private var composingView: TextView? = null
+    private var candidateBar: View? = null
+    private var candidateList: RecyclerView? = null
+    private var candidateGrid: RecyclerView? = null
+    private var expandBtn: ImageButton? = null
+    private var keyboardView: KeyboardView? = null
+
+    private var stripAdapter: CandidateAdapter? = null
+    private var gridAdapter: CandidateAdapter? = null
+
+    /** Current raw pinyin buffer (a-z only). */
+    private val composing = StringBuilder()
+
+    private var candidates: List<Candidate> = emptyList()
+    private var chineseMode: Boolean = true
+    private var shiftOn: Boolean = false
+    private var capsLock: Boolean = false
+    private var gridExpanded: Boolean = false
+    private var editorAction: Int = EditorInfo.IME_ACTION_NONE
+
+    // ---- Per-session input field flags (parsed from EditorInfo) ----
+    /** TYPE_NULL: legacy editors driven by raw key events. */
+    private var legacyKeyMode: Boolean = false
+    /** Password field: no raw composing, no learning. */
+    private var sensitiveInput: Boolean = false
+    /** User-frequency learning is allowed (not sensitive, no NO_PERSONALIZED_LEARNING). */
+    private var learningAllowed: Boolean = true
+    /** Chinese composing/candidates are allowed for this field type. */
+    private var chineseComposingAllowed: Boolean = true
+
+    /** KeyCode consumed on key-down that must also be consumed on key-up. */
+    private var pendingHardKeyUp: Int = KeyEvent.KEYCODE_UNKNOWN
+
+    companion object {
+        /** Upper bound for the raw pinyin buffer to keep typing responsive. */
+        private const val MAX_COMPOSING_LENGTH = 64
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        prefs = ImePrefs(this)
+        dictionary = PinyinDictionary(this)
+        userDictionary = UserDictionary.get(this)
+        engine = PinyinEngine(dictionary, userDictionary)
+        engine.fuzzyEnabled = prefs.fuzzyPinyin
+        prefs.register(this)
+    }
+
+    override fun onDestroy() {
+        prefs.unregister(this)
+        userDictionary.flush()
+        super.onDestroy()
+    }
+
+    override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
+        engine.fuzzyEnabled = prefs.fuzzyPinyin
+        // Re-search with the new fuzzy setting if a pinyin buffer is active.
+        refreshCandidates()
+    }
+
+    override fun onCreateInputView(): View {
+        val view = layoutInflater.inflate(R.layout.input_view, null)
+        inputView = view
+        composingView = view.findViewById(R.id.composing_text)
+        candidateBar = view.findViewById(R.id.candidate_bar)
+        candidateList = view.findViewById(R.id.candidate_list)
+        candidateGrid = view.findViewById(R.id.candidate_grid)
+        expandBtn = view.findViewById(R.id.btn_expand_candidates)
+        keyboardView = view.findViewById(R.id.keyboard_view)
+
+        stripAdapter = CandidateAdapter(grid = false) { commitCandidate(it) }
+        gridAdapter = CandidateAdapter(grid = true) { commitCandidate(it) }
+
+        candidateList?.apply {
+            layoutManager = LinearLayoutManager(this@PinyinImeService, RecyclerView.HORIZONTAL, false)
+            adapter = stripAdapter
+        }
+        candidateGrid?.apply {
+            layoutManager = GridLayoutManager(this@PinyinImeService, 5)
+            adapter = gridAdapter
+        }
+
+        expandBtn?.setOnClickListener { toggleGrid() }
+
+        keyboardView?.listener = this
+        keyboardView?.chineseMode = chineseMode
+        keyboardView?.shiftOn = shiftOn
+        keyboardView?.capsLock = capsLock
+
+        return view
+    }
+
+    override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
+        super.onStartInput(attribute, restarting)
+        parseEditorInfo(attribute)
+        // A held key must never leak into the next field (M09).
+        keyboardView?.cancelPendingActions()
+        if (!restarting) {
+            clearComposing(updateIc = false)
+            // Fresh session: reset board and shift/caps/mode state.
+            keyboardView?.board = KeyboardView.Board.LETTERS
+            shiftOn = false
+            capsLock = false
+            keyboardView?.shiftOn = false
+            keyboardView?.capsLock = false
+            chineseMode = true
+            keyboardView?.chineseMode = true
+            gridExpanded = false
+            editorAction = attribute?.imeOptions?.and(EditorInfo.IME_MASK_ACTION)
+                ?: EditorInfo.IME_ACTION_NONE
+        } else {
+            // Restarting the same session keeps composing; refresh flags only.
+            editorAction = attribute?.imeOptions?.and(EditorInfo.IME_MASK_ACTION)
+                ?: EditorInfo.IME_ACTION_NONE
+        }
+    }
+
+    override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
+        super.onStartInputView(info, restarting)
+        parseEditorInfo(info)
+        engine.fuzzyEnabled = prefs.fuzzyPinyin
+        keyboardView?.chineseMode = chineseMode
+        updateCandidatesUi()
+        updateComposingUi()
+    }
+
+    override fun onFinishInputView(finishingInput: Boolean) {
+        super.onFinishInputView(finishingInput)
+        // Only cancel pending touch tasks and collapse the grid; do NOT
+        // finalize raw pinyin here (C3 / D2).
+        keyboardView?.cancelPendingActions()
+        collapseGrid()
+    }
+
+    override fun onFinishInput() {
+        cancelComposingInEditor()
+        pendingHardKeyUp = KeyEvent.KEYCODE_UNKNOWN
+        super.onFinishInput()
+    }
+
+    override fun onEvaluateFullscreenMode(): Boolean = false
+
+    /**
+     * Parses the current editor's input type into per-session flags:
+     * legacy key mode, sensitive (password) input, learning allowance and
+     * whether Chinese composing is permitted.
+     */
+    @SuppressLint("InlinedApi")
+    private fun parseEditorInfo(info: EditorInfo?) {
+        val inputType = info?.inputType ?: 0
+        val cls = inputType and InputType.TYPE_MASK_CLASS
+        val variation = inputType and InputType.TYPE_MASK_VARIATION
+
+        legacyKeyMode = inputType == InputType.TYPE_NULL
+
+        val isPassword =
+            (cls == InputType.TYPE_CLASS_TEXT &&
+                (variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+                    variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
+                    variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD)) ||
+                (cls == InputType.TYPE_CLASS_NUMBER &&
+                    variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD)
+        sensitiveInput = isPassword
+
+        val noPersonalizedLearning =
+            info?.imeOptions?.and(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0
+        learningAllowed = !sensitiveInput && !noPersonalizedLearning
+
+        chineseComposingAllowed = when {
+            sensitiveInput -> false
+            cls == InputType.TYPE_CLASS_TEXT -> when (variation) {
+                InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
+                InputType.TYPE_TEXT_VARIATION_EMAIL_SUBJECT,
+                InputType.TYPE_TEXT_VARIATION_URI -> false
+                else -> true
+            }
+            // number, phone, datetime fields: direct input only
+            else -> false
+        }
+    }
+
+    override fun onKey(key: KeyDef) {
+        when (key.type) {
+            KeyType.CHAR -> onCharKey(key)
+            KeyType.DELETE -> onDelete()
+            KeyType.SPACE -> onSpace()
+            KeyType.ENTER -> onEnter()
+            KeyType.SHIFT -> onShift()
+            KeyType.MODE -> toggleMode()
+            KeyType.SYMBOL -> onSymbolSwitch()
+            KeyType.LETTER -> {
+                keyboardView?.board = KeyboardView.Board.LETTERS
+            }
+            KeyType.COMMA, KeyType.PERIOD -> {
+                // Commit pending raw pinyin once, then insert the punctuation.
+                if (composing.isNotEmpty()) {
+                    commitComposing(composing.toString())
+                    clearInternalComposingState()
+                }
+                val raw = if (chineseMode) key.output else key.outputShift
+                var out = filterForField(raw)
+                // Number/phone/datetime fields must never receive Chinese
+                // punctuation; fall back to the ASCII form when filtered out.
+                if (out.isEmpty()) {
+                    out = filterForField(key.outputShift)
+                }
+                if (out.isNotEmpty()) {
+                    commitDirect(out)
+                }
+            }
+        }
+    }
+
+    override fun onKeyLongPress(key: KeyDef) {
+        if (key.type == KeyType.SHIFT) {
+            capsLock = !capsLock
+            shiftOn = capsLock
+            keyboardView?.capsLock = capsLock
+            keyboardView?.shiftOn = shiftOn
+        }
+    }
+
+    private fun onCharKey(key: KeyDef) {
+        // Symbol boards always commit directly
+        if (keyboardView?.board != KeyboardView.Board.LETTERS) {
+            if (composing.isNotEmpty()) {
+                commitComposing(composing.toString())
+                clearInternalComposingState()
+            }
+            commitDirect(filterForField(key.output))
+            return
+        }
+
+        val upper = shiftOn || capsLock
+        val ch = if (upper) key.outputShift else key.output
+
+        if (chineseMode && chineseComposingAllowed && ch.length == 1 && ch[0] in 'a'..'z') {
+            appendPinyin(ch[0])
+            // shift is one-shot unless caps lock
+            if (shiftOn && !capsLock) {
+                shiftOn = false
+                keyboardView?.shiftOn = false
+            }
+            return
+        }
+
+        // English mode, non-Chinese-capable field, or non-letter
+        if (composing.isNotEmpty()) {
+            // commit raw composing first
+            commitComposing(composing.toString())
+            clearInternalComposingState()
+        }
+        val out = filterForField(ch)
+        if (out.isNotEmpty()) {
+            commitDirect(out)
+        }
+        if (shiftOn && !capsLock) {
+            shiftOn = false
+            keyboardView?.shiftOn = false
+        }
+    }
+
+    /** Appends a pinyin char to the composing buffer, bounding its length. */
+    private fun appendPinyin(ch: Char) {
+        if (composing.length >= MAX_COMPOSING_LENGTH) {
+            // Commit the current raw composing before starting a new one.
+            commitComposing(composing.toString())
+            clearInternalComposingState()
+        }
+        composing.append(ch)
+        refreshCandidates()
+    }
+
+    /**
+     * Strips characters that are not appropriate for the current field class
+     * (number / phone / datetime). Chinese punctuation is never inserted into
+     * such fields.
+     */
+    private fun filterForField(text: String): String {
+        if (text.isEmpty()) return text
+        val inputType = currentInputEditorInfo?.inputType ?: 0
+        return when (inputType and InputType.TYPE_MASK_CLASS) {
+            InputType.TYPE_CLASS_NUMBER -> text.filter { it.isDigit() || it == '.' || it == '-' }
+            InputType.TYPE_CLASS_PHONE -> text.filter { it.isDigit() || it in "+-()#*,. " }
+            InputType.TYPE_CLASS_DATETIME -> text.filter { it.isDigit() || it in "/-:., " }
+            else -> text
+        }
+    }
+
+    private fun onDelete() {
+        val ic = currentInputConnection ?: return
+        if (composing.isNotEmpty()) {
+            // Internal composing is pure ASCII: deleting the last Char is safe.
+            composing.deleteCharAt(composing.length - 1)
+            refreshCandidates()
+            return
+        }
+        // Legacy editors: raw key events only.
+        if (legacyKeyMode) {
+            sendDelKeyEvents(ic)
+            return
+        }
+        // Delete selection by replacing it with empty text.
+        val selected = ic.getSelectedText(0)
+        if (!selected.isNullOrEmpty()) {
+            if (!ic.commitText("", 1)) {
+                // The editor rejected the replacement; fall back to DEL keys.
+                sendDelKeyEvents(ic)
+            }
+            return
+        }
+        // Delete one Unicode code point (surrogate-pair safe). Never fall back
+        // to deleteSurroundingText(1,0) which can split a surrogate pair.
+        if (!ic.deleteSurroundingTextInCodePoints(1, 0)) {
+            sendDelKeyEvents(ic)
+        }
+    }
+
+    private fun sendDelKeyEvents(ic: InputConnection) {
+        ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
+        ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
+    }
+
+    private fun onSpace() {
+        if (chineseMode && composing.isNotEmpty()) {
+            if (prefs.spaceCommit && candidates.isNotEmpty()) {
+                commitCandidate(candidates.first())
+            } else {
+                commitComposing(composing.toString())
+                clearInternalComposingState()
+            }
+            return
+        }
+        commitDirect(" ")
+    }
+
+    private fun onEnter() {
+        if (composing.isNotEmpty()) {
+            // commit raw pinyin
+            commitComposing(composing.toString())
+            clearInternalComposingState()
+            return
+        }
+        val ic = currentInputConnection ?: return
+        val action = editorAction
+        if (action != EditorInfo.IME_ACTION_NONE &&
+            action != EditorInfo.IME_ACTION_UNSPECIFIED &&
+            (currentInputEditorInfo?.imeOptions?.and(EditorInfo.IME_FLAG_NO_ENTER_ACTION) == 0)
+        ) {
+            ic.performEditorAction(action)
+        } else {
+            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+        }
+    }
+
+    private fun onShift() {
+        if (capsLock) {
+            capsLock = false
+            shiftOn = false
+        } else {
+            shiftOn = !shiftOn
+        }
+        keyboardView?.capsLock = capsLock
+        keyboardView?.shiftOn = shiftOn
+    }
+
+    private fun toggleMode() {
+        if (composing.isNotEmpty()) {
+            commitComposing(composing.toString())
+            clearInternalComposingState()
+        }
+        chineseMode = !chineseMode
+        keyboardView?.chineseMode = chineseMode
+        // reset shift visuals
+        if (!chineseMode) {
+            // keep shift state
+        } else {
+            shiftOn = false
+            capsLock = false
+            keyboardView?.shiftOn = false
+            keyboardView?.capsLock = false
+        }
+    }
+
+    private fun onSymbolSwitch() {
+        val kv = keyboardView ?: return
+        when (kv.board) {
+            KeyboardView.Board.LETTERS -> kv.board = KeyboardView.Board.SYMBOLS1
+            KeyboardView.Board.SYMBOLS1 -> kv.board = KeyboardView.Board.SYMBOLS2
+            KeyboardView.Board.SYMBOLS2 -> {
+                // "123" / "符" on page2 returns to page1
+                kv.board = KeyboardView.Board.SYMBOLS1
+            }
+        }
+    }
+
+    private fun refreshCandidates() {
+        if (composing.isEmpty()) {
+            candidates = emptyList()
+            setComposingToIc("")
+            updateComposingUi()
+            updateCandidatesUi()
+            return
+        }
+        // Sensitive fields never expose raw composing or Chinese candidates.
+        if (sensitiveInput) {
+            commitComposing(composing.toString())
+            clearInternalComposingState()
+            return
+        }
+        candidates = engine.search(composing.toString())
+        val display = if (prefs.showComposing) engine.formatComposing(composing.toString()) else composing.toString()
+        setComposingToIc(display)
+        updateComposingUi()
+        updateCandidatesUi()
+    }
+
+    private fun commitCandidate(candidate: Candidate) {
+        val word = candidate.word
+        val matched = candidate.matchedLength.coerceIn(1, composing.length)
+
+        // Replace the entire active composing span with the chosen word.
+        if (!commitComposing(word)) {
+            // No input connection; do not learn, do not touch internal state.
+            return
+        }
+        // Only learn after a successful commit, and never for sensitive fields.
+        if (learningAllowed) {
+            userDictionary.boost(word, candidate.pinyin)
+        }
+
+        if (matched >= composing.length) {
+            // Nothing left: clear memory + UI only (the editor already holds the word).
+            clearInternalComposingState()
+        } else {
+            // Consume the matched prefix and re-compose the remaining pinyin.
+            composing.delete(0, matched)
+            refreshCandidates()
+        }
+        collapseGrid()
+    }
+
+    /**
+     * Commit text replacing the IME-managed active composing span.
+     * Must be used whenever this IME owns a composing span at the cursor.
+     */
+    private fun commitComposing(text: String): Boolean {
+        return currentInputConnection?.commitText(text, 1) == true
+    }
+
+    /**
+     * Commit text when the caller guarantees there is no IME-managed
+     * active composing span. Never calls finishComposingText() first.
+     */
+    private fun commitDirect(text: String): Boolean {
+        return currentInputConnection?.commitText(text, 1) == true
+    }
+
+    private fun setComposingToIc(text: String) {
+        val ic = currentInputConnection ?: return
+        if (text.isEmpty()) {
+            // Removing/cancelling: replace with empty composing first, then end it.
+            ic.setComposingText("", 1)
+            ic.finishComposingText()
+        } else {
+            ic.setComposingText(text, 1)
+        }
+    }
+
+    /** Clears only in-memory composing state; never touches the editor. */
+    private fun clearInternalComposingState() {
+        composing.clear()
+        candidates = emptyList()
+        updateComposingUi()
+        updateCandidatesUi()
+        collapseGrid()
+    }
+
+    /** Cancels the editor composing span and clears internal state. */
+    private fun cancelComposingInEditor() {
+        if (composing.isNotEmpty()) {
+            currentInputConnection?.setComposingText("", 1)
+            currentInputConnection?.finishComposingText()
+        }
+        clearInternalComposingState()
+    }
+
+    private fun clearComposing(updateIc: Boolean = true) {
+        if (updateIc) {
+            cancelComposingInEditor()
+        } else {
+            clearInternalComposingState()
+        }
+    }
+
+    private fun updateComposingUi() {
+        val tv = composingView ?: return
+        if (!prefs.showComposing || composing.isEmpty() || sensitiveInput) {
+            tv.visibility = View.GONE
+            tv.text = ""
+        } else {
+            tv.visibility = View.VISIBLE
+            tv.text = engine.formatComposing(composing.toString())
+        }
+    }
+
+    private fun updateCandidatesUi() {
+        if (sensitiveInput) {
+            candidates = emptyList()
+        }
+        if (candidates.isEmpty()) {
+            candidateBar?.visibility = View.GONE
+            candidateGrid?.visibility = View.GONE
+            gridExpanded = false
+            updateExpandButton()
+            stripAdapter?.submit(emptyList())
+            gridAdapter?.submit(emptyList())
+            return
+        }
+        candidateBar?.visibility = View.VISIBLE
+        stripAdapter?.submit(candidates)
+        gridAdapter?.submit(candidates)
+        if (gridExpanded) {
+            candidateGrid?.visibility = View.VISIBLE
+        } else {
+            candidateGrid?.visibility = View.GONE
+        }
+        updateExpandButton()
+    }
+
+    /** Keeps chevron icon, content description and activated state in sync. */
+    private fun updateExpandButton() {
+        val btn = expandBtn ?: return
+        btn.setImageResource(if (gridExpanded) R.drawable.ic_chevron_up else R.drawable.ic_chevron_down)
+        btn.contentDescription =
+            getString(if (gridExpanded) R.string.collapse_candidates else R.string.expand_candidates)
+        btn.isActivated = gridExpanded
+    }
+
+    private fun toggleGrid() {
+        if (candidates.isEmpty()) return
+        gridExpanded = !gridExpanded
+        updateCandidatesUi()
+    }
+
+    private fun collapseGrid() {
+        if (!gridExpanded) return
+        gridExpanded = false
+        candidateGrid?.visibility = View.GONE
+        updateExpandButton()
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        val e = event ?: return super.onKeyDown(keyCode, event)
+
+        // Ctrl/Alt/Meta shortcuts (e.g. Ctrl+A/C/V) go to the system.
+        if (e.isCtrlPressed || e.isAltPressed || e.isMetaPressed) {
+            return super.onKeyDown(keyCode, event)
+        }
+
+        when (keyCode) {
+            KeyEvent.KEYCODE_DEL -> {
+                if (composing.isNotEmpty()) {
+                    pendingHardKeyUp = keyCode
+                    onDelete()
+                    return true
+                }
+                // No composing: keep the editor's native behavior.
+                return super.onKeyDown(keyCode, event)
+            }
+            KeyEvent.KEYCODE_SPACE -> {
+                if (composing.isNotEmpty()) {
+                    pendingHardKeyUp = keyCode
+                    onSpace()
+                    return true
+                }
+                return super.onKeyDown(keyCode, event)
+            }
+            KeyEvent.KEYCODE_ENTER -> {
+                if (composing.isNotEmpty()) {
+                    pendingHardKeyUp = keyCode
+                    onEnter()
+                    return true
+                }
+                return super.onKeyDown(keyCode, event)
+            }
+        }
+
+        val unicode = e.unicodeChar
+        if (unicode != 0 && !e.isShiftPressed && !e.isAltPressed) {
+            val ch = unicode.toChar()
+            if (ch in 'a'..'z' || ch in 'A'..'Z') {
+                // Consume physical letters whenever Chinese composing is
+                // allowed in this field, so the FIRST letter also starts a
+                // pinyin buffer. Otherwise the system handles the key and
+                // keeps layout / dead-key / repeat semantics intact.
+                if (chineseMode && chineseComposingAllowed) {
+                    if (e.repeatCount == 0) {
+                        pendingHardKeyUp = keyCode
+                        appendPinyin(ch.lowercaseChar())
+                    }
+                    return true
+                }
+                return super.onKeyDown(keyCode, event)
+            }
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+        if (pendingHardKeyUp == keyCode) {
+            pendingHardKeyUp = KeyEvent.KEYCODE_UNKNOWN
+            return true
+        }
+        return super.onKeyUp(keyCode, event)
+    }
+}

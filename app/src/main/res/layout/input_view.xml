@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/input_root"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@color/keyboard_bg"
+    android:orientation="vertical">
+
+    <!-- Composing pinyin bar -->
+    <TextView
+        android:id="@+id/composing_text"
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/composing_height"
+        android:background="@color/composing_bg"
+        android:gravity="center_vertical"
+        android:paddingStart="12dp"
+        android:paddingEnd="12dp"
+        android:textColor="@color/composing_text"
+        android:textSize="14sp"
+        android:visibility="gone" />
+
+    <!-- Candidate strip -->
+    <LinearLayout
+        android:id="@+id/candidate_bar"
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/candidate_height"
+        android:background="@color/candidate_bg"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:visibility="gone">
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/candidate_list"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:overScrollMode="never" />
+
+        <View
+            android:layout_width="1dp"
+            android:layout_height="match_parent"
+            android:layout_marginTop="8dp"
+            android:layout_marginBottom="8dp"
+            android:background="@color/candidate_divider" />
+
+        <ImageButton
+            android:id="@+id/btn_expand_candidates"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_gravity="center_vertical"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/expand_candidates"
+            android:scaleType="center"
+            android:src="@drawable/ic_chevron_down" />
+    </LinearLayout>
+
+    <!-- Expanded candidate grid (optional) -->
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/candidate_grid"
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/candidate_grid_height"
+        android:background="@color/candidate_bg"
+        android:padding="4dp"
+        android:visibility="gone" />
+
+    <!-- Keyboard area -->
+    <com.linthin.pinyinime.keyboard.KeyboardView
+        android:id="@+id/keyboard_view"
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/keyboard_height"
+        android:paddingTop="4dp"
+        android:paddingBottom="4dp"
+        android:paddingStart="3dp"
+        android:paddingEnd="3dp" />
+</LinearLayout>

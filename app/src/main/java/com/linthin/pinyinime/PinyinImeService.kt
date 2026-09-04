@@ -717,7 +717,14 @@ class PinyinImeService : InputMethodService(),
                 // pinyin buffer. Otherwise the system handles the key and
                 // keeps layout / dead-key / repeat semantics intact.
                 if (chineseMode && chineseComposingAllowed) {
-                    if (e.repeatCount == 0) {
+                    if (keyboardView?.board == KeyboardView.Board.T9) {
+                        // T9 buffer holds digits: a hardware letter maps to
+                        // its keypad digit, i.e. behaves like that key press.
+                        if (e.repeatCount == 0) {
+                            pendingHardKeyUp = keyCode
+                            appendPinyin(T9Map.digitOf(ch.lowercaseChar()))
+                        }
+                    } else if (e.repeatCount == 0) {
                         pendingHardKeyUp = keyCode
                         appendPinyin(ch.lowercaseChar())
                     }

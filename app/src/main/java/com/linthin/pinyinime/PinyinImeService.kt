@@ -16,6 +16,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.linthin.pinyinime.engine.Candidate
 import com.linthin.pinyinime.engine.PinyinDictionary
 import com.linthin.pinyinime.engine.PinyinEngine
+import com.linthin.pinyinime.engine.T9Map
 import com.linthin.pinyinime.engine.UserDictionary
 import com.linthin.pinyinime.keyboard.CandidateAdapter
 import com.linthin.pinyinime.keyboard.KeyDef
@@ -56,7 +57,10 @@ class PinyinImeService : InputMethodService(),
     private var stripAdapter: CandidateAdapter? = null
     private var gridAdapter: CandidateAdapter? = null
 
-    /** Current raw pinyin buffer (a-z only). */
+    /**
+     * Current raw composing buffer: pinyin letters (a-z) on the letter
+     * board, T9 digits (0-9) on the T9 keypad board.
+     */
     private val composing = StringBuilder()
 
     private var candidates: List<Candidate> = emptyList()
@@ -237,6 +241,13 @@ class PinyinImeService : InputMethodService(),
             KeyType.MODE -> toggleMode()
             KeyType.SYMBOL -> onSymbolSwitch()
             KeyType.LETTER -> {
+                // T9 digits in the buffer cannot be converted back to letters
+                // unambiguously, so drop them the same way other paths end
+                // composing (cancel span + clear state). Letter buffers are
+                // kept: they are still valid on the letters board.
+                if (composing.any { it in '0'..'9' }) {
+                    clearComposing(updateIc = true)
+                }
                 keyboardView?.board = KeyboardView.Board.LETTERS
             }
             KeyType.COMMA, KeyType.PERIOD -> {
@@ -466,7 +477,17 @@ class PinyinImeService : InputMethodService(),
 
     private fun onT9Switch() {
         val kv = keyboardView ?: return
+        // Letters in the buffer map 1:1 onto their T9 digits, so convert
+        // them instead of dropping (length is unchanged, so the
+        // MAX_COMPOSING_LENGTH cap cannot overflow).
+        if (composing.isNotEmpty()) {
+            val digits = T9Map.toDigits(composing.toString())
+            composing.clear()
+            composing.append(digits)
+        }
         kv.board = KeyboardView.Board.T9
+        // refreshCandidates() re-searches with engine.searchT9 on the digit
+        // buffer and re-sets the editor composing span to the digit string.
         refreshCandidates()
     }
 

@@ -25,6 +25,14 @@ android {
         }
     }
 
+    testOptions {
+        unitTests {
+            // Robolectric accesses real merged res/assets (needed by
+            // PinyinDictionaryTest to load the shipped dictionary).
+            isIncludeAndroidResources = true
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

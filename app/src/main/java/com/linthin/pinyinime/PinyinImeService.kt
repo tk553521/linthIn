@@ -130,6 +130,15 @@ class PinyinImeService : InputMethodService(),
         expandBtn = view.findViewById(R.id.btn_expand_candidates)
         keyboardView = view.findViewById(R.id.keyboard_view)
 
+        // Keep the whole panel above the system navigation bar: with a
+        // 3-button nav bar (or gesture hint bar) the bottom key row would
+        // otherwise sit underneath the bar and be untouchable.
+        view.setOnApplyWindowInsetsListener { v, insets ->
+            v.setPadding(0, 0, 0, insets.systemWindowInsetBottom)
+            insets
+        }
+        view.requestApplyInsets()
+
         stripAdapter = CandidateAdapter(grid = false) { commitCandidate(it) }
         gridAdapter = CandidateAdapter(grid = true) { commitCandidate(it) }
 
@@ -606,10 +615,17 @@ class PinyinImeService : InputMethodService(),
             // Whole-sentence/multi-char commits are memorized under their
             // digit sequence, so the same key sequence recalls the sentence
             // first next time (长句记忆). Both boards map to digits so the
-            // memory is shared; single-character commits stay with the word
-            // engine (word.length + MIN_KEY_DIGITS gate both).
+            // memory is shared. Two gates:
+            //  - word.length >= 2: single chars stay with the word engine
+            //  - matched >= composing.length: only fully-consumed buffers
+            //    align the key with the committed text — committing a
+            //    prefix (e.g. 我想吃饭 from 我想吃饭了) leaves a remainder
+            //    whose digits would otherwise be misattributed.
             val digits = phraseKeyFor(composing.toString())
-            if (word.length >= 2 && digits.length >= UserPhraseCore.MIN_KEY_DIGITS) {
+            if (word.length >= 2 &&
+                matched >= composing.length &&
+                digits.length >= UserPhraseCore.MIN_KEY_DIGITS
+            ) {
                 val learnedPinyin = candidate.pinyin.replace("'", "")
                 userPhrases?.learn(digits, learnedPinyin, word)
                 userPhrases?.schedulePersist()

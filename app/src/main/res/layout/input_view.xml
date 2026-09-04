@@ -2,7 +2,7 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/input_root"
     android:layout_width="match_parent"
-    android:layout_height="wrap_content"
+    android:layout_height="match_parent"
     android:background="@color/keyboard_bg"
     android:orientation="vertical">
 
@@ -63,11 +63,14 @@
         android:padding="4dp"
         android:visibility="gone" />
 
-    <!-- Keyboard area -->
+    <!-- Keyboard area: stretches to fill the window above the system
+         navigation bar inset (padding applied by the IME service), so the
+         bottom key row is never hidden under the nav bar. -->
     <com.linthin.pinyinime.keyboard.KeyboardView
         android:id="@+id/keyboard_view"
         android:layout_width="match_parent"
-        android:layout_height="@dimen/keyboard_height"
+        android:layout_height="0dp"
+        android:layout_weight="1"
         android:paddingTop="4dp"
         android:paddingBottom="4dp"
         android:paddingStart="3dp"

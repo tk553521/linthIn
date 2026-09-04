@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <dimen name="keyboard_height">260dp</dimen>
     <dimen name="candidate_height">48dp</dimen>
     <dimen name="candidate_grid_height">180dp</dimen>
     <dimen name="composing_height">28dp</dimen>

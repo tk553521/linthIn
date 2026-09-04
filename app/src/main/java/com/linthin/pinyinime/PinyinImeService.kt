@@ -256,6 +256,25 @@ class PinyinImeService : InputMethodService(),
                     commitDirect(out)
                 }
             }
+            KeyType.T9_DIGIT -> {
+                val ch = key.label.getOrNull(0)
+                if (ch == '0') {
+                    // Classic keypad: 0 acts as space.
+                    onSpace()
+                } else if (ch != null && ch in '1'..'9') {
+                    if (chineseMode && chineseComposingAllowed) {
+                        appendPinyin(ch)
+                    } else {
+                        // Non-Chinese-capable field: direct digit output.
+                        if (composing.isNotEmpty()) {
+                            commitComposing(composing.toString())
+                            clearInternalComposingState()
+                        }
+                        commitDirect(filterForField(ch.toString()))
+                    }
+                }
+            }
+            KeyType.T9_SWITCH -> onT9Switch()
         }
     }
 
@@ -440,7 +459,15 @@ class PinyinImeService : InputMethodService(),
                 // "123" / "符" on page2 returns to page1
                 kv.board = KeyboardView.Board.SYMBOLS1
             }
+            // T9 has no symbol key; nothing to do.
+            KeyboardView.Board.T9 -> Unit
         }
+    }
+
+    private fun onT9Switch() {
+        val kv = keyboardView ?: return
+        kv.board = KeyboardView.Board.T9
+        refreshCandidates()
     }
 
     private fun refreshCandidates() {
@@ -457,8 +484,17 @@ class PinyinImeService : InputMethodService(),
             clearInternalComposingState()
             return
         }
-        candidates = engine.search(composing.toString())
-        val display = if (prefs.showComposing) engine.formatComposing(composing.toString()) else composing.toString()
+        candidates = if (keyboardView?.board == KeyboardView.Board.T9) {
+            engine.searchT9(composing.toString())
+        } else {
+            engine.search(composing.toString())
+        }
+        val display = if (prefs.showComposing) {
+            if (keyboardView?.board == KeyboardView.Board.T9) composing.toString()
+            else engine.formatComposing(composing.toString())
+        } else {
+            composing.toString()
+        }
         setComposingToIc(display)
         updateComposingUi()
         updateCandidatesUi()
@@ -638,6 +674,22 @@ class PinyinImeService : InputMethodService(),
         val unicode = e.unicodeChar
         if (unicode != 0 && !e.isShiftPressed && !e.isAltPressed) {
             val ch = unicode.toChar()
+            if (ch in '0'..'9') {
+                if (chineseMode && chineseComposingAllowed &&
+                    keyboardView?.board == KeyboardView.Board.T9
+                ) {
+                    if (ch == '0') {
+                        // Classic keypad: 0 acts as space.
+                        pendingHardKeyUp = keyCode
+                        onSpace()
+                    } else if (e.repeatCount == 0) {
+                        pendingHardKeyUp = keyCode
+                        appendPinyin(ch)
+                    }
+                    return true
+                }
+                return super.onKeyDown(keyCode, event)
+            }
             if (ch in 'a'..'z' || ch in 'A'..'Z') {
                 // Consume physical letters whenever Chinese composing is
                 // allowed in this field, so the FIRST letter also starts a

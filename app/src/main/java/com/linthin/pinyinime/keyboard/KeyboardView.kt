@@ -35,7 +35,7 @@ class KeyboardView @JvmOverloads constructor(
 
     var listener: Listener? = null
 
-    enum class Board { LETTERS, SYMBOLS1, SYMBOLS2 }
+    enum class Board { LETTERS, SYMBOLS1, SYMBOLS2, T9 }
 
     var board: Board = Board.LETTERS
         set(value) {
@@ -44,6 +44,7 @@ class KeyboardView @JvmOverloads constructor(
                 Board.LETTERS -> KeyboardLayouts.letters()
                 Board.SYMBOLS1 -> KeyboardLayouts.symbolsPage1()
                 Board.SYMBOLS2 -> KeyboardLayouts.symbolsPage2()
+                Board.T9 -> KeyboardLayouts.t9()
             }
             keyRects.clear()
             if (width > 0 && height > 0) layoutKeys(width, height)
@@ -100,6 +101,7 @@ class KeyboardView @JvmOverloads constructor(
     private val colorEnterPressed = context.getColor(R.color.key_bg_enter_pressed)
     private val colorText = context.getColor(R.color.key_text)
     private val colorTextLight = context.getColor(R.color.key_text_light)
+    private val colorHint = context.getColor(R.color.key_hint)
     private val primaryColor = context.getColor(R.color.primary)
 
     // Lucide vector icons for the special keys (no Unicode text glyphs).
@@ -170,6 +172,25 @@ class KeyboardView @JvmOverloads constructor(
                 return@forEachIndexed
             }
 
+            if (key.type == KeyType.T9_DIGIT) {
+                // Keypad digit with the letter group caption below it.
+                val cx = rect.centerX()
+                keyTextPaint.color = colorText
+                keyTextPaint.textSize = sp(18f)
+                canvas.drawText(
+                    key.label,
+                    cx,
+                    rect.centerY() - (keyTextPaint.descent() + keyTextPaint.ascent()) / 2 - dp(9f),
+                    keyTextPaint
+                )
+                if (key.subLabel.isNotEmpty()) {
+                    keyTextPaint.color = colorHint
+                    keyTextPaint.textSize = sp(11f)
+                    canvas.drawText(key.subLabel, cx, rect.centerY() + dp(14f), keyTextPaint)
+                }
+                return@forEachIndexed
+            }
+
             val label = displayLabel(key)
             val textColor = if (key.isEnter) colorTextLight else colorText
             keyTextPaint.color = textColor
@@ -194,9 +215,13 @@ class KeyboardView @JvmOverloads constructor(
             KeyType.MODE -> if (chineseMode) "中" else "英"
             KeyType.SHIFT ->
                 if (capsLock) context.getString(R.string.key_shift_caps) else context.getString(R.string.key_shift)
-            KeyType.SPACE -> if (chineseMode && board == Board.LETTERS) "空格" else "space"
+            KeyType.SPACE ->
+                if (chineseMode && (board == Board.LETTERS || board == Board.T9)) "空格" else "space"
             KeyType.ENTER -> "确认"
             KeyType.DELETE -> context.getString(R.string.key_delete)
+            KeyType.T9_DIGIT ->
+                if (key.subLabel.isEmpty()) key.label else "${key.label} ${key.subLabel}"
+            KeyType.T9_SWITCH -> "九宫"
             KeyType.CHAR -> {
                 if (board == Board.LETTERS && (shiftOn || capsLock)) key.outputShift else key.label
             }

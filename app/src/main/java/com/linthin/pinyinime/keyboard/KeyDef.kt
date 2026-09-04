@@ -1,5 +1,7 @@
 package com.linthin.pinyinime.keyboard
 
+import com.linthin.pinyinime.engine.T9Map
+
 enum class KeyType {
     CHAR,       // normal character
     SHIFT,      // shift / caps
@@ -10,7 +12,9 @@ enum class KeyType {
     LETTER,     // switch back to letter board
     MODE,       // CN / EN toggle
     COMMA,      // ，or ,
-    PERIOD      // 。or .
+    PERIOD,     // 。or .
+    T9_DIGIT,   // keypad digit key (1..9,0): pinyin input via digit sequence
+    T9_SWITCH   // switch to T9 keypad board
 }
 
 data class KeyDef(
@@ -24,7 +28,9 @@ data class KeyDef(
     /** Relative width weight in the row. */
     val weight: Float = 1f,
     val isSpecial: Boolean = false,
-    val isEnter: Boolean = false
+    val isEnter: Boolean = false,
+    /** Secondary caption on keypad digits (e.g. "abc" under "2"). */
+    val subLabel: String = ""
 )
 
 object KeyboardLayouts {
@@ -40,10 +46,42 @@ object KeyboardLayouts {
                 KeyDef(KeyType.DELETE, "", weight = 1.4f, isSpecial = true)
             ),
             listOf(
-                KeyDef(KeyType.SYMBOL, "?123", weight = 1.4f, isSpecial = true),
+                KeyDef(KeyType.SYMBOL, "?123", weight = 1.1f, isSpecial = true),
+                KeyDef(KeyType.MODE, "中", weight = 1.1f, isSpecial = true),
+                KeyDef(KeyType.COMMA, "，", output = "，", outputShift = ","),
+                KeyDef(KeyType.SPACE, "空格", weight = 3.0f, isSpecial = true),
+                KeyDef(KeyType.PERIOD, "。", output = "。", outputShift = "."),
+                KeyDef(KeyType.T9_SWITCH, "九宫", weight = 1.1f, isSpecial = true),
+                KeyDef(KeyType.ENTER, "确认", weight = 1.4f, isEnter = true, isSpecial = true)
+            )
+        )
+    }
+
+    /**
+     * Classic 3x4 T9 keypad for predictive pinyin input. Row 4: back to full
+     * keyboard / 0 (acts as space) / delete; row 5 reuses the function row.
+     */
+    fun t9(): List<List<KeyDef>> {
+        fun digit(d: Char) = KeyDef(
+            KeyType.T9_DIGIT,
+            label = d.toString(),
+            output = d.toString(),
+            outputShift = d.toString(),
+            subLabel = T9Map.lettersOf(d)
+        )
+        return listOf(
+            listOf(digit('1'), digit('2'), digit('3')),
+            listOf(digit('4'), digit('5'), digit('6')),
+            listOf(digit('7'), digit('8'), digit('9')),
+            listOf(
+                KeyDef(KeyType.LETTER, "ABC", weight = 1.4f, isSpecial = true),
+                digit('0'),
+                KeyDef(KeyType.DELETE, "", weight = 1.4f, isSpecial = true)
+            ),
+            listOf(
                 KeyDef(KeyType.MODE, "中", weight = 1.2f, isSpecial = true),
                 KeyDef(KeyType.COMMA, "，", output = "，", outputShift = ","),
-                KeyDef(KeyType.SPACE, "空格", weight = 4f, isSpecial = true),
+                KeyDef(KeyType.SPACE, "空格", weight = 3.4f, isSpecial = true),
                 KeyDef(KeyType.PERIOD, "。", output = "。", outputShift = "."),
                 KeyDef(KeyType.ENTER, "确认", weight = 1.6f, isEnter = true, isSpecial = true)
             )

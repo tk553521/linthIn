@@ -85,15 +85,18 @@ object KeyboardLayouts {
             listOf(
                 KeyDef(KeyType.MODE, "中", weight = 1.1f, isSpecial = true),
                 KeyDef(KeyType.COMMA, "，", output = "，", outputShift = ","),
-                KeyDef(KeyType.SPACE, "空格", weight = 3.7f, isSpecial = true),
+                // 3.6 (not 3.7) so the switch-key prefix sums to 8.7:
+                // the T9 row has one fewer gap than the QWERTY row, which
+                // would otherwise push the 字母 key ~8px off the 九宫 key.
+                KeyDef(KeyType.SPACE, "空格", weight = 3.6f, isSpecial = true),
                 KeyDef(KeyType.PERIOD, "。", output = "。", outputShift = "."),
                 KeyDef(KeyType.COPY, "", weight = 1.0f, isSpecial = true),
                 KeyDef(KeyType.PASTE, "", weight = 1.0f, isSpecial = true),
                 // Same slot as the QWERTY board's 九宫 key so the board
                 // switch buttons never move between layouts (weights sum
-                // 11.3 on both rows; 8.8 before the switch key on both).
+                // 11.3 on both rows; 8.7 before the switch key on both).
                 KeyDef(KeyType.LETTER, "字母", weight = 1.1f, isSpecial = true),
-                KeyDef(KeyType.ENTER, "确认", weight = 1.4f, isEnter = true, isSpecial = true)
+                KeyDef(KeyType.ENTER, "确认", weight = 1.5f, isEnter = true, isSpecial = true)
             )
         )
     }

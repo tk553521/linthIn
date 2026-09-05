@@ -6,7 +6,9 @@
     android:background="@drawable/bg_keyboard"
     android:orientation="vertical">
 
-    <!-- Composing pinyin bar -->
+    <!-- Composing pinyin bar. GONE when idle so the keyboard hugs the
+         host app (no huge empty panel above the keys); appears (+28dp,
+         one-time) on first keystroke. -->
     <TextView
         android:id="@+id/composing_text"
         android:layout_width="match_parent"
@@ -17,7 +19,7 @@
         android:paddingEnd="12dp"
         android:textColor="@color/composing_text"
         android:textSize="14sp"
-        android:visibility="invisible" />
+        android:visibility="gone" />
 
     <!-- Clipboard suggestion chip: shows the current clip when it can be
          pasted; tap = paste, ✕ = dismiss this clip. -->
@@ -30,7 +32,7 @@
         android:orientation="horizontal"
         android:paddingStart="12dp"
         android:paddingEnd="4dp"
-        android:visibility="invisible">
+        android:visibility="gone">
 
         <TextView
             android:id="@+id/clipboard_chip"
@@ -59,16 +61,16 @@
     </LinearLayout>
 
     <!-- T9 syllable-choice chips: every legal pinyin chain the current
-         digit string can spell (先选拼音再选词). Constant space; shown
-         only while the T9 board has digits. Scrolls when the chain set
-         overflows the panel width. -->
+         digit string can spell (先选拼音再选词). GONE while idle/letters;
+         only the T9 board with digits shows it. Scrolls when the chain
+         set overflows the panel width. -->
     <HorizontalScrollView
         android:id="@+id/t9_syllable_scroll"
         android:layout_width="match_parent"
         android:layout_height="36dp"
         android:background="@color/composing_bg"
         android:scrollbars="none"
-        android:visibility="invisible">
+        android:visibility="gone">
 
         <LinearLayout
             android:id="@+id/t9_syllable_bar"

@@ -599,7 +599,11 @@ class PinyinImeService : InputMethodService(),
     override fun onWindowHidden() {
         super.onWindowHidden()
         clipboardManager?.removePrimaryClipChangedListener(clipListener)
-        clipboardBar?.visibility = View.INVISIBLE
+        // Single hide-all invariant: no bar may stay visible while the
+        // keyboard window is gone (next show re-runs every updater).
+        clipboardBar?.visibility = View.GONE
+        composingView?.visibility = View.GONE
+        t9SyllableScroll?.visibility = View.GONE
     }
 
     /**
@@ -615,7 +619,9 @@ class PinyinImeService : InputMethodService(),
             hashOf = ::clipHash
         )
         if (text == null) {
-            bar.visibility = View.INVISIBLE
+            // GONE: no chip means no bar — do not reserve 40dp of empty
+            // space between the keyboard and the host app (ugly gap).
+            bar.visibility = View.GONE
         } else {
             clipboardChip?.text = getString(R.string.clipboard_chip_preview, ClipboardCore.preview(text))
             bar.visibility = View.VISIBLE
@@ -628,7 +634,7 @@ class PinyinImeService : InputMethodService(),
             prefs.dismissedClipHash = clipHash(text)
             prefs.dismissedClipAt = System.currentTimeMillis()
         }
-        clipboardBar?.visibility = View.INVISIBLE
+        clipboardBar?.visibility = View.GONE
     }
 
     /** Stable, privacy-safe hash for the persisted-dismiss record. */
@@ -713,8 +719,9 @@ class PinyinImeService : InputMethodService(),
     /**
      * Renders the T9 syllable-choice chips for the current digit buffer:
      * every legal pinyin chain the keys can spell. Tap = lock that chain
-     * (word candidates filter to it); tap again = unlock. Kept INVISIBLE
-     * (constant height) whenever there is nothing useful to show.
+     * (word candidates filter to it); tap again = unlock. GONE whenever
+     * there is nothing useful to show (no stale empty strip above the
+     * keyboard).
      */
     private fun updateT9SyllableUi() {
         val bar = t9SyllableBar ?: return
@@ -723,14 +730,14 @@ class PinyinImeService : InputMethodService(),
         val raw = composing.toString()
         if (!isT9 || raw.isEmpty() || sensitiveInput) {
             bar.removeAllViews()
-            scroll?.visibility = View.INVISIBLE
+            scroll?.visibility = View.GONE
             return
         }
         val options = runCatching { engine.t9SyllableOptions(raw) }
             .getOrDefault(emptyList())
         if (options.isEmpty()) {
             bar.removeAllViews()
-            scroll?.visibility = View.INVISIBLE
+            scroll?.visibility = View.GONE
             return
         }
         bar.removeAllViews()
@@ -1012,7 +1019,7 @@ class PinyinImeService : InputMethodService(),
     private fun updateComposingUi(overrideText: String? = null) {
         val tv = composingView ?: return
         if (!prefs.showComposing || composing.isEmpty() || sensitiveInput) {
-            tv.visibility = View.INVISIBLE
+            tv.visibility = View.GONE
             tv.text = ""
         } else {
             tv.visibility = View.VISIBLE

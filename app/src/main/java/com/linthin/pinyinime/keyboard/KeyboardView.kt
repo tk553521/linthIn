@@ -3,9 +3,11 @@ package com.linthin.pinyinime.keyboard
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.os.Bundle
@@ -77,7 +79,22 @@ class KeyboardView @JvmOverloads constructor(
     private var layout: List<List<KeyDef>> = KeyboardLayouts.letters()
     private val keyRects = mutableListOf<Pair<KeyDef, RectF>>()
 
+    // Skeuomorphic key brushes: vertical gradients (light top, dark
+    // bottom) + hairline border + inner top highlight. Gradients are built
+    // once per size change and reused across all keys (drawn via canvas
+    // translate so the shader stays per-key-height).
     private val keyBgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val keyBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = dp(1f)
+    }
+    private val keyHighlightPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var keyGradient: LinearGradient? = null
+    private var keyGradientPressed: LinearGradient? = null
+    private var specialGradient: LinearGradient? = null
+    private var specialGradientPressed: LinearGradient? = null
+    private var enterGradient: LinearGradient? = null
+    private var enterGradientPressed: LinearGradient? = null
     private val keyTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
         typeface = Typeface.DEFAULT
@@ -93,16 +110,26 @@ class KeyboardView @JvmOverloads constructor(
     private var repeatFired: Boolean = false
     private var longPressFired: Boolean = false
 
-    private val colorKey = context.getColor(R.color.key_bg)
-    private val colorKeyPressed = context.getColor(R.color.key_bg_pressed)
-    private val colorSpecial = context.getColor(R.color.key_bg_special)
-    private val colorSpecialPressed = context.getColor(R.color.key_bg_special_pressed)
-    private val colorEnter = context.getColor(R.color.key_bg_enter)
-    private val colorEnterPressed = context.getColor(R.color.key_bg_enter_pressed)
     private val colorText = context.getColor(R.color.key_text)
     private val colorTextLight = context.getColor(R.color.key_text_light)
     private val colorHint = context.getColor(R.color.key_hint)
     private val primaryColor = context.getColor(R.color.primary)
+    private val colorKeyTop = context.getColor(R.color.key_top)
+    private val colorKeyBottom = context.getColor(R.color.key_bottom)
+    private val colorKeyBorder = context.getColor(R.color.key_border)
+    private val colorKeyTopPressed = context.getColor(R.color.key_top_pressed)
+    private val colorKeyBottomPressed = context.getColor(R.color.key_bottom_pressed)
+    private val colorSpecialTop = context.getColor(R.color.key_special_top)
+    private val colorSpecialBottom = context.getColor(R.color.key_special_bottom)
+    private val colorSpecialBorder = context.getColor(R.color.key_special_border)
+    private val colorSpecialTopPressed = context.getColor(R.color.key_special_top_pressed)
+    private val colorSpecialBottomPressed = context.getColor(R.color.key_special_bottom_pressed)
+    private val colorEnterTop = context.getColor(R.color.key_enter_top)
+    private val colorEnterBottom = context.getColor(R.color.key_enter_bottom)
+    private val colorEnterBorder = context.getColor(R.color.key_enter_border)
+    private val colorEnterTopPressed = context.getColor(R.color.key_enter_top_pressed)
+    private val colorEnterBottomPressed = context.getColor(R.color.key_enter_bottom_pressed)
+    private val colorHighlight = context.getColor(R.color.key_highlight)
 
     // Lucide vector icons for the special keys (no Unicode text glyphs).
     private val shiftIcon: Drawable = ContextCompat.getDrawable(context, R.drawable.ic_shift)!!
@@ -114,6 +141,15 @@ class KeyboardView @JvmOverloads constructor(
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         layoutKeys(w, h)
+        // Build gradients over a single key's height; onDraw translates the
+        // canvas per key so every key gets the same light-to-dark ramp.
+        val kh = if (keyRects.isNotEmpty()) keyRects.first().second.height() else h.toFloat()
+        keyGradient = LinearGradient(0f, 0f, 0f, kh, colorKeyTop, colorKeyBottom, Shader.TileMode.CLAMP)
+        keyGradientPressed = LinearGradient(0f, 0f, 0f, kh, colorKeyTopPressed, colorKeyBottomPressed, Shader.TileMode.CLAMP)
+        specialGradient = LinearGradient(0f, 0f, 0f, kh, colorSpecialTop, colorSpecialBottom, Shader.TileMode.CLAMP)
+        specialGradientPressed = LinearGradient(0f, 0f, 0f, kh, colorSpecialTopPressed, colorSpecialBottomPressed, Shader.TileMode.CLAMP)
+        enterGradient = LinearGradient(0f, 0f, 0f, kh, colorEnterTop, colorEnterBottom, Shader.TileMode.CLAMP)
+        enterGradientPressed = LinearGradient(0f, 0f, 0f, kh, colorEnterTopPressed, colorEnterBottomPressed, Shader.TileMode.CLAMP)
         sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
     }
 
@@ -159,15 +195,45 @@ class KeyboardView @JvmOverloads constructor(
 
         keyRects.forEachIndexed { index, (key, rect) ->
             val pressed = pressedKeyIds.contains(index)
-            keyBgPaint.color = when {
-                key.isEnter && pressed -> colorEnterPressed
-                key.isEnter -> colorEnter
-                key.isSpecial && pressed -> colorSpecialPressed
-                key.isSpecial -> colorSpecial
-                pressed -> colorKeyPressed
-                else -> colorKey
+            // Raised key body: gradient fill + hairline border + top
+            // highlight; pressed keys invert to a sunken look.
+            val grad = when {
+                key.isEnter && pressed -> enterGradientPressed
+                key.isEnter -> enterGradient
+                key.isSpecial && pressed -> specialGradientPressed
+                key.isSpecial -> specialGradient
+                pressed -> keyGradientPressed
+                else -> keyGradient
             }
-            canvas.drawRoundRect(rect, corner, corner, keyBgPaint)
+            val borderColor = when {
+                key.isEnter && pressed -> colorEnterBorder
+                key.isEnter -> colorEnterBorder
+                key.isSpecial -> colorSpecialBorder
+                else -> colorKeyBorder
+            }
+            canvas.save()
+            canvas.translate(rect.left, rect.top)
+            keyBgPaint.shader = grad
+            canvas.drawRoundRect(0f, 0f, rect.width(), rect.height(), corner, corner, keyBgPaint)
+            keyBgPaint.shader = null
+            // hairline border
+            keyBorderPaint.color = borderColor
+            canvas.drawRoundRect(
+                dp(0.5f), dp(0.5f),
+                rect.width() - dp(0.5f), rect.height() - dp(0.5f),
+                corner, corner, keyBorderPaint
+            )
+            // inner top highlight (the "lit" edge of the raised key)
+            if (!pressed) {
+                keyHighlightPaint.color = colorHighlight
+                canvas.drawRoundRect(
+                    dp(1.5f), dp(1f),
+                    rect.width() - dp(1.5f), dp(3f),
+                    corner - dp(1f), corner - dp(1f),
+                    keyHighlightPaint
+                )
+            }
+            canvas.restore()
 
             // Shift / caps / delete / copy / paste are drawn as Lucide
             // vector icons.

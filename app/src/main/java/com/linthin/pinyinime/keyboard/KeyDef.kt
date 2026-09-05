@@ -83,13 +83,17 @@ object KeyboardLayouts {
                 KeyDef(KeyType.DELETE, "", weight = 1.4f, isSpecial = true)
             ),
             listOf(
-                KeyDef(KeyType.MODE, "中", weight = 1.2f, isSpecial = true),
+                KeyDef(KeyType.MODE, "中", weight = 1.1f, isSpecial = true),
                 KeyDef(KeyType.COMMA, "，", output = "，", outputShift = ","),
-                KeyDef(KeyType.SPACE, "空格", weight = 3.0f, isSpecial = true),
+                KeyDef(KeyType.SPACE, "空格", weight = 3.7f, isSpecial = true),
                 KeyDef(KeyType.PERIOD, "。", output = "。", outputShift = "."),
                 KeyDef(KeyType.COPY, "", weight = 1.0f, isSpecial = true),
                 KeyDef(KeyType.PASTE, "", weight = 1.0f, isSpecial = true),
-                KeyDef(KeyType.ENTER, "确认", weight = 1.6f, isEnter = true, isSpecial = true)
+                // Same slot as the QWERTY board's 九宫 key so the board
+                // switch buttons never move between layouts (weights sum
+                // 11.3 on both rows; 8.8 before the switch key on both).
+                KeyDef(KeyType.LETTER, "字母", weight = 1.1f, isSpecial = true),
+                KeyDef(KeyType.ENTER, "确认", weight = 1.4f, isEnter = true, isSpecial = true)
             )
         )
     }

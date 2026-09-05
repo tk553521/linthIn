@@ -95,4 +95,30 @@ class PinyinDictionaryTest {
             s.any { it.text == "今天天气很好" } || s.any { it.text == "今天天气很" }
         )
     }
+
+    @Test
+    fun colloquialSlangWocaoWinsBothPaths() {
+        // 卧槽 — the user-reported miss. Full pinyin first candidate.
+        val s = composer().composePinyin("wocao")
+        assertTrue("composer must produce candidates", s.isNotEmpty())
+        assertEquals("卧槽", s.first().text)
+        // T9 digits: wo=96 cao=226 -> 96226
+        val t = composer().composeT9("96226")
+        assertTrue("T9 composer must produce candidates", t.isNotEmpty())
+        assertEquals("卧槽", t.first().text)
+    }
+
+    @Test
+    fun colloquialFrequentPhrasesReachable() {
+        val e = engine()
+        for ((word, py) in listOf(
+            "牛逼" to "niubi",
+            "厉害" to "lihai", "无语" to "wuyu",
+            "好吧" to "haoba", "知道了" to "zhidaole",
+            "吃瓜" to "chigua", "躺平" to "tangping",
+            "哈哈" to "haha", "笑死了" to "xiaosile",
+        )) {
+            assertTrue("$word must exist in dict", e.search(py).any { it.word == word })
+        }
+    }
 }

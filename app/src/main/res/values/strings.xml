@@ -36,6 +36,21 @@
     <string name="key_shift">切换大小写</string>
     <string name="key_shift_caps">大写锁定</string>
     <string name="key_delete">删除</string>
+    <string name="key_copy">复制</string>
+    <string name="key_paste">粘贴</string>
+
+    <string name="clipboard_chip_preview">粘贴: %1$s</string>
+    <string name="clipboard_dismiss">忽略此剪贴板内容</string>
+    <string name="pref_clipboard_suggest">剪贴板建议</string>
+    <string name="pref_clipboard_suggest_summary">键盘上方显示刚复制的文本，点击即可粘贴（密码框不显示）</string>
+    <string name="toast_clipboard_empty">剪贴板为空</string>
+    <string name="toast_copied_selection">已复制所选文字</string>
+    <string name="toast_copied_all">已复制全部文字</string>
+    <string name="toast_pasted">已粘贴</string>
+    <string name="toast_paste_filtered">该内容无法粘贴到此输入框</string>
+    <string name="toast_copy_forbidden">密码框禁止复制</string>
+    <string name="toast_paste_forbidden">密码框禁止粘贴</string>
+    <string name="toast_nothing_to_copy">没有可复制的内容</string>
 
     <string name="clear_user_dict_title">清除用户词频？</string>
     <string name="clear_user_dict_message">将重置学习到的个人用词排序，此操作无法撤销。</string>

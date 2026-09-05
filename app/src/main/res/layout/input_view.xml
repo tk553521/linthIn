@@ -19,6 +19,45 @@
         android:textSize="14sp"
         android:visibility="gone" />
 
+    <!-- Clipboard suggestion chip: shows the current clip when it can be
+         pasted; tap = paste, ✕ = dismiss this clip. -->
+    <LinearLayout
+        android:id="@+id/clipboard_bar"
+        android:layout_width="match_parent"
+        android:layout_height="40dp"
+        android:background="@color/composing_bg"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="12dp"
+        android:paddingEnd="4dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/clipboard_chip"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:background="@drawable/bg_chip"
+            android:ellipsize="end"
+            android:gravity="center_vertical"
+            android:maxLines="1"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp"
+            android:textColor="@color/composing_text"
+            android:textSize="14sp" />
+
+        <ImageButton
+            android:id="@+id/btn_dismiss_clip"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/clipboard_dismiss"
+            android:scaleType="center"
+            android:src="@drawable/ic_x" />
+    </LinearLayout>
+
     <!-- Candidate strip -->
     <LinearLayout
         android:id="@+id/candidate_bar"

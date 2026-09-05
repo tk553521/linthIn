@@ -108,6 +108,8 @@ class KeyboardView @JvmOverloads constructor(
     private val shiftIcon: Drawable = ContextCompat.getDrawable(context, R.drawable.ic_shift)!!
     private val capsLockIcon: Drawable = ContextCompat.getDrawable(context, R.drawable.ic_caps_lock)!!
     private val deleteIcon: Drawable = ContextCompat.getDrawable(context, R.drawable.ic_delete)!!
+    private val copyIcon: Drawable = ContextCompat.getDrawable(context, R.drawable.ic_copy)!!
+    private val pasteIcon: Drawable = ContextCompat.getDrawable(context, R.drawable.ic_paste)!!
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
@@ -151,10 +153,13 @@ class KeyboardView @JvmOverloads constructor(
             }
             canvas.drawRoundRect(rect, corner, corner, keyBgPaint)
 
-            // Shift / caps / delete are drawn as Lucide vector icons.
+            // Shift / caps / delete / copy / paste are drawn as Lucide
+            // vector icons.
             val icon = when (key.type) {
                 KeyType.SHIFT -> if (capsLock) capsLockIcon else shiftIcon
                 KeyType.DELETE -> deleteIcon
+                KeyType.COPY -> copyIcon
+                KeyType.PASTE -> pasteIcon
                 else -> null
             }
             if (icon != null) {
@@ -219,6 +224,8 @@ class KeyboardView @JvmOverloads constructor(
                 if (chineseMode && (board == Board.LETTERS || board == Board.T9)) "空格" else "space"
             KeyType.ENTER -> "确认"
             KeyType.DELETE -> context.getString(R.string.key_delete)
+            KeyType.COPY -> context.getString(R.string.key_copy)
+            KeyType.PASTE -> context.getString(R.string.key_paste)
             KeyType.T9_DIGIT ->
                 if (key.subLabel.isEmpty()) key.label else "${key.label} ${key.subLabel}"
             KeyType.T9_SWITCH -> "九宫"

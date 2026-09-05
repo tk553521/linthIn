@@ -14,7 +14,9 @@ enum class KeyType {
     COMMA,      // ，or ,
     PERIOD,     // 。or .
     T9_DIGIT,   // keypad digit key (1..9,0): pinyin input via digit sequence
-    T9_SWITCH   // switch to T9 keypad board
+    T9_SWITCH,  // switch to T9 keypad board
+    COPY,       // copy selected text (or whole field) to clipboard
+    PASTE       // commit clipboard text into the editor
 }
 
 data class KeyDef(
@@ -49,8 +51,10 @@ object KeyboardLayouts {
                 KeyDef(KeyType.SYMBOL, "?123", weight = 1.1f, isSpecial = true),
                 KeyDef(KeyType.MODE, "中", weight = 1.1f, isSpecial = true),
                 KeyDef(KeyType.COMMA, "，", output = "，", outputShift = ","),
-                KeyDef(KeyType.SPACE, "空格", weight = 3.0f, isSpecial = true),
+                KeyDef(KeyType.SPACE, "空格", weight = 2.6f, isSpecial = true),
                 KeyDef(KeyType.PERIOD, "。", output = "。", outputShift = "."),
+                KeyDef(KeyType.COPY, "", weight = 1.0f, isSpecial = true),
+                KeyDef(KeyType.PASTE, "", weight = 1.0f, isSpecial = true),
                 KeyDef(KeyType.T9_SWITCH, "九宫", weight = 1.1f, isSpecial = true),
                 KeyDef(KeyType.ENTER, "确认", weight = 1.4f, isEnter = true, isSpecial = true)
             )
@@ -81,8 +85,10 @@ object KeyboardLayouts {
             listOf(
                 KeyDef(KeyType.MODE, "中", weight = 1.2f, isSpecial = true),
                 KeyDef(KeyType.COMMA, "，", output = "，", outputShift = ","),
-                KeyDef(KeyType.SPACE, "空格", weight = 3.4f, isSpecial = true),
+                KeyDef(KeyType.SPACE, "空格", weight = 3.0f, isSpecial = true),
                 KeyDef(KeyType.PERIOD, "。", output = "。", outputShift = "."),
+                KeyDef(KeyType.COPY, "", weight = 1.0f, isSpecial = true),
+                KeyDef(KeyType.PASTE, "", weight = 1.0f, isSpecial = true),
                 KeyDef(KeyType.ENTER, "确认", weight = 1.6f, isEnter = true, isSpecial = true)
             )
         )

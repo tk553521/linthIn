@@ -1,6 +1,9 @@
 package com.linthin.pinyinime
 
 import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.SharedPreferences
 import android.inputmethodservice.InputMethodService
 import android.text.InputType
@@ -9,11 +12,14 @@ import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.widget.ImageButton
+import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.linthin.pinyinime.engine.Candidate
+import com.linthin.pinyinime.engine.ClipboardCore
 import com.linthin.pinyinime.engine.PinyinDictionary
 import com.linthin.pinyinime.engine.PinyinEngine
 import com.linthin.pinyinime.engine.SentenceComposer
@@ -56,6 +62,14 @@ class PinyinImeService : InputMethodService(),
     private var candidateGrid: RecyclerView? = null
     private var expandBtn: ImageButton? = null
     private var keyboardView: KeyboardView? = null
+    private var clipboardBar: LinearLayout? = null
+    private var clipboardChip: TextView? = null
+    private var dismissClipBtn: ImageButton? = null
+
+    // Clipboard suggestion/paste policy core (剪贴板建议 + 粘贴).
+    private val clipboardCore = ClipboardCore()
+    private var clipboardManager: ClipboardManager? = null
+    private var currentClipText: String? = null
 
     private var stripAdapter: CandidateAdapter? = null
     private var gridAdapter: CandidateAdapter? = null
@@ -93,6 +107,9 @@ class PinyinImeService : InputMethodService(),
     companion object {
         /** Upper bound for the raw pinyin buffer to keep typing responsive. */
         private const val MAX_COMPOSING_LENGTH = 64
+
+        /** Cap for whole-field copy snapshots (before/after cursor halves). */
+        private const val MAX_FIELD_SNAPSHOT = 100_000
     }
 
     override fun onCreate() {
@@ -104,6 +121,9 @@ class PinyinImeService : InputMethodService(),
         engine.fuzzyEnabled = prefs.fuzzyPinyin
         sentenceComposer = SentenceComposer(dictionary, userDictionary)
         userPhrases = UserPhrases.get(this)
+        clipboardCore.loadPersistentDismiss(prefs.dismissedClipHash, prefs.dismissedClipAt)
+        clipboardManager =
+            getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         prefs.register(this)
     }
 
@@ -111,6 +131,7 @@ class PinyinImeService : InputMethodService(),
         prefs.unregister(this)
         userDictionary.flush()
         userPhrases?.flush()
+        clipboardManager?.removePrimaryClipChangedListener(clipListener)
         super.onDestroy()
     }
 
@@ -153,6 +174,12 @@ class PinyinImeService : InputMethodService(),
 
         expandBtn?.setOnClickListener { toggleGrid() }
 
+        clipboardBar = view.findViewById(R.id.clipboard_bar)
+        clipboardChip = view.findViewById(R.id.clipboard_chip)
+        dismissClipBtn = view.findViewById(R.id.btn_dismiss_clip)
+        clipboardChip?.setOnClickListener { pasteCurrentClip() }
+        dismissClipBtn?.setOnClickListener { dismissClipboardSuggestion() }
+
         keyboardView?.listener = this
         keyboardView?.chineseMode = chineseMode
         keyboardView?.shiftOn = shiftOn
@@ -193,6 +220,9 @@ class PinyinImeService : InputMethodService(),
         keyboardView?.chineseMode = chineseMode
         updateCandidatesUi()
         updateComposingUi()
+        // Editor changed: re-evaluate the clipboard chip for this field
+        // (password fields hide it, normal fields show it again).
+        updateClipboardSuggestion()
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
@@ -305,6 +335,8 @@ class PinyinImeService : InputMethodService(),
                 }
             }
             KeyType.T9_SWITCH -> onT9Switch()
+            KeyType.COPY -> onCopyKey()
+            KeyType.PASTE -> onPasteKey()
         }
     }
 
@@ -508,6 +540,160 @@ class PinyinImeService : InputMethodService(),
         // refreshCandidates() re-searches with engine.searchT9 on the digit
         // buffer and re-sets the editor composing span to the digit string.
         refreshCandidates()
+    }
+
+    // ------------------------------------------------------------------
+    // Clipboard: copy / paste / suggestion chip (剪贴板)
+    // ------------------------------------------------------------------
+
+    private val clipListener = ClipboardManager.OnPrimaryClipChangedListener {
+        currentClipText = readClipText()
+        updateClipboardSuggestion()
+    }
+
+    /**
+     * Reads the current clip as plain text, already clamped to
+     * [MAX_CLIP_CHARS] so a hostile/oversized clip can never bloat RAM or
+     * stall the IME main thread. Null when absent/not text.
+     */
+    private fun readClipText(): String? = try {
+        clipboardManager?.primaryClip?.let { clip ->
+            if (clip.itemCount > 0) {
+                clip.getItemAt(0)?.coerceToText(this)?.toString()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.take(ClipboardCore.MAX_CLIP_CHARS)
+            } else {
+                null
+            }
+        }
+    } catch (_: Exception) {
+        null
+    }
+
+    override fun onWindowShown() {
+        super.onWindowShown()
+        // Re-arm for this window: session state (self-sourced/dismissed)
+        // resets so an old clip can be suggested again in a new context,
+        // and the listener is attached for the visible period only —
+        // a hidden keyboard has no reason to watch the clipboard.
+        clipboardCore.reset()
+        currentClipText = readClipText()
+        clipboardManager?.addPrimaryClipChangedListener(clipListener)
+        updateClipboardSuggestion()
+    }
+
+    override fun onWindowHidden() {
+        super.onWindowHidden()
+        clipboardManager?.removePrimaryClipChangedListener(clipListener)
+        clipboardBar?.visibility = View.GONE
+    }
+
+    /**
+     * Refreshes the suggestion chip. Called on window show, clip change,
+     * and editor change — the gate lives in [ClipboardCore].
+     */
+    private fun updateClipboardSuggestion() {
+        val bar = clipboardBar ?: return
+        val text = clipboardCore.suggestion(
+            clip = currentClipText,
+            enabled = prefs.clipboardSuggest,
+            sensitiveInput = sensitiveInput,
+            hashOf = ::clipHash
+        )
+        if (text == null) {
+            bar.visibility = View.GONE
+        } else {
+            clipboardChip?.text = getString(R.string.clipboard_chip_preview, ClipboardCore.preview(text))
+            bar.visibility = View.VISIBLE
+        }
+    }
+
+    private fun dismissClipboardSuggestion() {
+        currentClipText?.let { text ->
+            clipboardCore.dismissPersistent(text, hashOf = ::clipHash)
+            prefs.dismissedClipHash = clipHash(text)
+            prefs.dismissedClipAt = System.currentTimeMillis()
+        }
+        clipboardBar?.visibility = View.GONE
+    }
+
+    /** Stable, privacy-safe hash for the persisted-dismiss record. */
+    private fun clipHash(text: String): String =
+        Integer.toHexString(text.hashCode())
+
+    /** Copies the editor selection; with no selection, copies the whole field. */
+    private fun onCopyKey() {
+        if (sensitiveInput) {
+            Toast.makeText(this, R.string.toast_copy_forbidden, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val ic = currentInputConnection ?: return
+        val selected = ic.getSelectedText(0)
+        val text: String = when {
+            !selected.isNullOrEmpty() -> selected.toString()
+            else -> {
+                // Whole-field fallback. The cursor window (both halves come
+                // from the SAME window) holds up to its cap on each side of
+                // the cursor, so no duplication is possible; the cap just
+                // bounds very large fields. Skipped chars at the window
+                // boundary are accepted truncation for a copy fallback.
+                val before = ic.getTextBeforeCursor(MAX_FIELD_SNAPSHOT, 0)?.toString().orEmpty()
+                val after = ic.getTextAfterCursor(MAX_FIELD_SNAPSHOT, 0)?.toString().orEmpty()
+                before + after
+            }
+        }
+        if (text.isEmpty()) {
+            Toast.makeText(this, R.string.toast_nothing_to_copy, Toast.LENGTH_SHORT).show()
+            return
+        }
+        setClipboardText(text)
+        clipboardCore.markSelfSourced(text)
+        updateClipboardSuggestion()
+        Toast.makeText(
+            this,
+            if (selected.isNullOrEmpty()) R.string.toast_copied_all else R.string.toast_copied_selection,
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    /** Paste key: finish composing, then commit the clipboard text. */
+    private fun onPasteKey() {
+        if (sensitiveInput) {
+            Toast.makeText(this, R.string.toast_paste_forbidden, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val text = readClipText()
+        if (text.isNullOrEmpty()) {
+            Toast.makeText(this, R.string.toast_clipboard_empty, Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (composing.isNotEmpty()) {
+            icFinishComposing()
+            clearInternalComposingState()
+        }
+        // Same field-class filter as normal keys: never drop CJK into a
+        // NUMBER/PHONE/DATETIME field via paste.
+        val out = filterForField(text)
+        if (out.isNotEmpty()) {
+            commitDirect(out)
+            clipboardCore.markSelfSourced(text)
+            updateClipboardSuggestion()
+            Toast.makeText(this, R.string.toast_pasted, Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(this, R.string.toast_paste_filtered, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /** Chip tap: same paste path as the key. */
+    private fun pasteCurrentClip() = onPasteKey()
+
+    private fun setClipboardText(text: String) {
+        clipboardManager?.setPrimaryClip(ClipData.newPlainText(getString(R.string.app_name), text))
+    }
+
+    private fun icFinishComposing() {
+        val ic = currentInputConnection ?: return
+        ic.finishComposingText()
     }
 
     private fun refreshCandidates() {

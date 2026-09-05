@@ -11,6 +11,7 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
+import android.widget.HorizontalScrollView
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -65,6 +66,10 @@ class PinyinImeService : InputMethodService(),
     private var clipboardBar: LinearLayout? = null
     private var clipboardChip: TextView? = null
     private var dismissClipBtn: ImageButton? = null
+    private var t9SyllableBar: LinearLayout? = null
+    private var t9SyllableScroll: HorizontalScrollView? = null
+    /** T9 chain the user picked (e.g. "wo'cao"); null = auto. */
+    private var selectedT9Chain: String? = null
 
     // Clipboard suggestion/paste policy core (剪贴板建议 + 粘贴).
     private val clipboardCore = ClipboardCore()
@@ -177,6 +182,8 @@ class PinyinImeService : InputMethodService(),
         clipboardBar = view.findViewById(R.id.clipboard_bar)
         clipboardChip = view.findViewById(R.id.clipboard_chip)
         dismissClipBtn = view.findViewById(R.id.btn_dismiss_clip)
+        t9SyllableBar = view.findViewById(R.id.t9_syllable_bar)
+        t9SyllableScroll = view.findViewById(R.id.t9_syllable_scroll)
         clipboardChip?.setOnClickListener { pasteCurrentClip() }
         dismissClipBtn?.setOnClickListener { dismissClipboardSuggestion() }
 
@@ -218,6 +225,10 @@ class PinyinImeService : InputMethodService(),
         parseEditorInfo(info)
         engine.fuzzyEnabled = prefs.fuzzyPinyin
         keyboardView?.chineseMode = chineseMode
+        // New editor: a lock from the previous field must never survive
+        // (privacy: stale pinyin chips over a fresh, possibly sensitive field).
+        releaseT9Chain()
+        updateT9SyllableUi()
         updateCandidatesUi()
         updateComposingUi()
         // Editor changed: re-evaluate the clipboard chip for this field
@@ -397,6 +408,7 @@ class PinyinImeService : InputMethodService(),
             clearInternalComposingState()
         }
         composing.append(ch)
+        releaseT9Chain()
         refreshCandidates()
     }
 
@@ -421,6 +433,7 @@ class PinyinImeService : InputMethodService(),
         if (composing.isNotEmpty()) {
             // Internal composing is pure ASCII: deleting the last Char is safe.
             composing.deleteCharAt(composing.length - 1)
+            releaseT9Chain()
             refreshCandidates()
             return
         }
@@ -531,6 +544,7 @@ class PinyinImeService : InputMethodService(),
         // Letters in the buffer map 1:1 onto their T9 digits, so convert
         // them instead of dropping (length is unchanged, so the
         // MAX_COMPOSING_LENGTH cap cannot overflow).
+        releaseT9Chain()
         if (composing.isNotEmpty()) {
             val digits = T9Map.toDigits(composing.toString())
             composing.clear()
@@ -696,16 +710,84 @@ class PinyinImeService : InputMethodService(),
         ic.finishComposingText()
     }
 
+    /**
+     * Renders the T9 syllable-choice chips for the current digit buffer:
+     * every legal pinyin chain the keys can spell. Tap = lock that chain
+     * (word candidates filter to it); tap again = unlock. Kept INVISIBLE
+     * (constant height) whenever there is nothing useful to show.
+     */
+    private fun updateT9SyllableUi() {
+        val bar = t9SyllableBar ?: return
+        val scroll = t9SyllableScroll
+        val isT9 = keyboardView?.board == KeyboardView.Board.T9
+        val raw = composing.toString()
+        if (!isT9 || raw.isEmpty() || sensitiveInput) {
+            bar.removeAllViews()
+            scroll?.visibility = View.INVISIBLE
+            return
+        }
+        val options = runCatching { engine.t9SyllableOptions(raw) }
+            .getOrDefault(emptyList())
+        if (options.isEmpty()) {
+            bar.removeAllViews()
+            scroll?.visibility = View.INVISIBLE
+            return
+        }
+        bar.removeAllViews()
+        for (chain in options) {
+            val chip = TextView(this)
+            chip.text = chain
+            chip.textSize = 12f
+            chip.setTextColor(getColor(R.color.composing_text))
+            chip.setBackgroundResource(
+                if (chain == selectedT9Chain) {
+                    R.drawable.bg_chip_selected
+                } else {
+                    R.drawable.bg_chip
+                }
+            )
+            if (chain == selectedT9Chain) {
+                chip.setTextColor(getColor(R.color.white))
+            }
+            chip.setPadding(dp(10), dp(4), dp(10), dp(4))
+            val lp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(6) }
+            chip.layoutParams = lp
+            chip.setOnClickListener { onT9ChainSelected(chain) }
+            bar.addView(chip)
+        }
+        scroll?.visibility = View.VISIBLE
+    }
+
+    /** Locks (or unlocks) the pinyin chain for the current digit buffer. */
+    private fun onT9ChainSelected(chain: String) {
+        selectedT9Chain = if (selectedT9Chain == chain) null else chain
+        refreshCandidates()
+    }
+
+    /** Clears the chain lock when the buffer/board changes or a commit happens. */
+    private fun releaseT9Chain() {
+        selectedT9Chain = null
+    }
+
+    private fun dp(v: Int): Int =
+        (v * resources.displayMetrics.density).toInt()
+
     private fun refreshCandidates() {
         if (composing.isEmpty()) {
             candidates = emptyList()
+            releaseT9Chain()
             setComposingToIc("")
             updateComposingUi()
+            updateT9SyllableUi()
             updateCandidatesUi()
             return
         }
         // Sensitive fields never expose raw composing or Chinese candidates.
         if (sensitiveInput) {
+            releaseT9Chain()
             commitComposing(composing.toString())
             clearInternalComposingState()
             return
@@ -718,10 +800,18 @@ class PinyinImeService : InputMethodService(),
         // key is always the digit mapping so both boards share it.
         var combined: List<Candidate> = emptyList()
         val phraseKey = phraseKeyFor(raw)
-        val phrases = if (learningAllowed) {
+        var phrases = if (learningAllowed) {
             userPhrases?.lookup(phraseKey)
         } else {
             null
+        }
+        // A locked chain narrows remembered phrases too (wo'bao must not
+        // recall 我草/wocao phrases).
+        val chainPinyinEarly = selectedT9Chain?.replace("'", "")
+        if (isT9 && chainPinyinEarly != null && !phrases.isNullOrEmpty()) {
+            phrases = phrases.filter { p ->
+                p.pinyin.replace("'", "") == chainPinyinEarly
+            }
         }
         if (!phrases.isNullOrEmpty()) {
             combined = phrases.map { p ->
@@ -745,24 +835,58 @@ class PinyinImeService : InputMethodService(),
                 matchedLength = s.matchedLength
             )
         }
-        val wordCandidates = if (isT9) engine.searchT9(raw) else engine.search(raw)
+        val allWordCandidates = if (isT9) engine.searchT9(raw) else engine.search(raw)
+        // When the user locked a T9 pinyin chain (e.g. wo'bao), the word
+        // list filters to that chain's pinyin. If the chain spells no
+        // dictionary word, fall back to the per-syllable single-char words
+        // (我 + 包/宝/报...) — never an empty candidate list.
+        val chainPinyin = selectedT9Chain?.replace("'", "")
+        val wordCandidates = if (isT9 && chainPinyin != null) {
+            val filtered = allWordCandidates.filter {
+                it.pinyin.replace("'", "") == chainPinyin
+            }
+            when {
+                filtered.isNotEmpty() -> filtered
+                else -> runCatching { engine.t9ChainFallbackWords(selectedT9Chain!!) }
+                    .getOrDefault(emptyList())
+                    .ifEmpty { allWordCandidates }
+            }
+        } else {
+            allWordCandidates
+        }
+        // Sentence layer obeys the same lock: a locked chain hides
+        // sentences spelling a different chain (wo'bao must not surface
+        // 卧槽/我操).
+        val filteredSentenceCandidates = if (isT9 && chainPinyin != null) {
+            sentenceCandidates.filter { it.pinyin.replace("'", "") == chainPinyin }
+        } else {
+            sentenceCandidates
+        }
         // Remembered first, then full-coverage sentence paths, then
         // word-level fallbacks — memory never hides dictionary candidates.
         combined = mergeCandidates(
             combined,
-            sentenceCandidates.filter { it.matchedLength >= raw.length } +
-                sentenceCandidates.filterNot { it.matchedLength >= raw.length },
+            filteredSentenceCandidates.filter { it.matchedLength >= raw.length } +
+                filteredSentenceCandidates.filterNot { it.matchedLength >= raw.length },
             wordCandidates
         )
         candidates = combined
 
         val display = if (prefs.showComposing) {
-            if (isT9) raw else engine.formatComposing(raw)
+            if (isT9 && selectedT9Chain != null) {
+                // Locked chain: show the chosen pinyin, not raw digits.
+                selectedT9Chain!!
+            } else if (isT9) {
+                raw
+            } else {
+                engine.formatComposing(raw)
+            }
         } else {
             raw
         }
         setComposingToIc(display)
-        updateComposingUi()
+        updateComposingUi(display)
+        updateT9SyllableUi()
         updateCandidatesUi()
     }
 
@@ -795,6 +919,7 @@ class PinyinImeService : InputMethodService(),
             // No input connection; do not learn, do not touch internal state.
             return
         }
+        releaseT9Chain()
         // Only learn after a successful commit, and never for sensitive fields.
         if (learningAllowed) {
             userDictionary.boost(word, candidate.pinyin)
@@ -860,7 +985,9 @@ class PinyinImeService : InputMethodService(),
     private fun clearInternalComposingState() {
         composing.clear()
         candidates = emptyList()
+        releaseT9Chain()
         updateComposingUi()
+        updateT9SyllableUi()
         updateCandidatesUi()
         collapseGrid()
     }
@@ -882,14 +1009,16 @@ class PinyinImeService : InputMethodService(),
         }
     }
 
-    private fun updateComposingUi() {
+    private fun updateComposingUi(overrideText: String? = null) {
         val tv = composingView ?: return
         if (!prefs.showComposing || composing.isEmpty() || sensitiveInput) {
             tv.visibility = View.INVISIBLE
             tv.text = ""
         } else {
             tv.visibility = View.VISIBLE
-            tv.text = engine.formatComposing(composing.toString())
+            // A locked T9 chain shows as the chosen pinyin; otherwise the
+            // raw buffer is formatted with syllable separators.
+            tv.text = overrideText ?: engine.formatComposing(composing.toString())
         }
     }
 

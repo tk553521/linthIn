@@ -174,6 +174,93 @@ class PinyinEngine(
     }
 
     /**
+     * Enumerates EVERY legal pinyin syllable chain the digit string can
+     * spell (each keypad digit carries 3-4 letters, so 96226 covers
+     * wo'cao / wo'bao / yo'cao / yo'bao). Chains are returned sorted: the
+     * strongest chain (the one the whole-sentence composer prefers) first,
+     * the rest lexicographically. Used by the T9 board to show all reachable
+     * pinyin choices before the word list.
+     */
+    fun t9SyllableOptions(digits: String, limit: Int = 24): List<String> {
+        val input = digits.filter { it in '0'..'9' }
+        if (input.isEmpty()) return emptyList()
+        val n = input.length
+        // positions -> chains ending at that position
+        val chainsAt: Array<MutableList<String>> = Array(n + 1) { mutableListOf() }
+        chainsAt[0] = mutableListOf("")
+        for (i in 0 until n) {
+            if (chainsAt[i].isEmpty()) continue
+            for (len in 1..T9SyllableIndex.MAX_SYLLABLE_DIGITS) {
+                if (i + len > n) break
+                val sub = input.substring(i, i + len)
+                val syls = T9SyllableIndex.syllablesFor(sub)
+                for (s in syls) {
+                    for (prefix in chainsAt[i]) {
+                        chainsAt[i + len] += if (prefix.isEmpty()) s else "$prefix'$s"
+                    }
+                }
+            }
+        }
+        val all = chainsAt[n].toMutableList()
+        if (all.isEmpty()) return emptyList()
+        // Fewer syllables first (wo'cao beats wo'ca'o), then chains whose
+        // pinyin spells a dictionary word (卧槽 30000 → wo'cao leads over
+        // the wo'bao family), then lexicographic for stability.
+        all.sortWith(
+            compareBy<String> { it.count { c -> c == '\'' } }
+                .thenByDescending { chainScore(it) }
+                .thenBy { it }
+        )
+        return all.distinct().take(limit)
+    }
+
+    /**
+     * Best dictionary frequency for the exact pinyin of [chain]. Only
+     * exact key matches count; a chain that spells no dictionary word
+     * scores 0 (wo'bao), keeping true word chains on top.
+     */
+    private fun chainScore(chain: String): Int =
+        runCatching {
+            dictionary.exact(chain.replace("'", ""))
+                .maxOfOrNull { it.frequency }
+                ?: 0
+        }.getOrDefault(0)
+
+    /**
+     * Words/single chars for each syllable of a locked T9 chain (wo'bao ->
+     * 我 + 保/报/包/宝...). Used when the chain itself spells no dictionary
+     * word, so the user still gets all per-syllable choices to tap.
+     *
+     * [Candidate.matchedLength] is the digit prefix consumed on commit:
+     * the first syllable keeps its own digit length (my + 226 stays to
+     * keep typing 报), any other syllable consumes the WHOLE chain (报
+     * commits the full buffer — a wrong partial prefix would delete e.g.
+     * "962" and corrupt the remainder).
+     */
+    fun t9ChainFallbackWords(chain: String, limit: Int = 30): List<Candidate> {
+        val sylls = chain.split('\'')
+        if (sylls.isEmpty()) return emptyList()
+        // chain is a PINYIN chain (wo'bao); its full digit length is the
+        // T9 digit count of the whole pinyin (96226 -> 5), not a literal
+        // digit count of the chain string (which is 0).
+        val fullDigits = T9Map.toDigits(chain.replace("'", "")).length
+        val firstDigits = T9Map.toDigits(sylls.first()).length
+        val seen = LinkedHashMap<String, Candidate>()
+        for (sy in sylls) {
+            val matched = if (sy == sylls.first()) firstDigits else fullDigits
+            for (e in dictionary.exact(sy)) {
+                val prev = seen[e.word]
+                if (prev == null || e.frequency > prev.frequency) {
+                    seen[e.word] = Candidate(e.word, e.pinyin, e.frequency, matched)
+                }
+            }
+        }
+        return seen.values
+            .sortedByDescending { it.frequency }
+            .take(limit)
+    }
+
+    /**
      * Greedy left-to-right segmentation into valid syllables.
      * For incomplete trailing letters, keep them as a remainder prefix.
      */

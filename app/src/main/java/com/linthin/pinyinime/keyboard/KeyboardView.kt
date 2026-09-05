@@ -117,6 +117,22 @@ class KeyboardView @JvmOverloads constructor(
         sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
     }
 
+    /**
+     * Content-size measurement: the view shapes itself to its number of
+     * rows (56dp each) instead of stretching to the whole IME window.
+     * Without this, a custom View defaults to the full available height on
+     * `wrap_content` — the reason the keyboard once covered the screen.
+     */
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val rows = layout.size
+        val contentH =
+            (dp(56f) * rows + gap * (rows + 1)).toInt() + paddingTop + paddingBottom
+        setMeasuredDimension(
+            resolveSize(suggestedMinimumWidth, widthMeasureSpec),
+            resolveSize(contentH, heightMeasureSpec)
+        )
+    }
+
     private fun layoutKeys(w: Int, h: Int) {
         keyRects.clear()
         if (w <= 0 || h <= 0) return

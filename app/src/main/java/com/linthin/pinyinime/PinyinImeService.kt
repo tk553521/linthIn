@@ -585,7 +585,7 @@ class PinyinImeService : InputMethodService(),
     override fun onWindowHidden() {
         super.onWindowHidden()
         clipboardManager?.removePrimaryClipChangedListener(clipListener)
-        clipboardBar?.visibility = View.GONE
+        clipboardBar?.visibility = View.INVISIBLE
     }
 
     /**
@@ -601,7 +601,7 @@ class PinyinImeService : InputMethodService(),
             hashOf = ::clipHash
         )
         if (text == null) {
-            bar.visibility = View.GONE
+            bar.visibility = View.INVISIBLE
         } else {
             clipboardChip?.text = getString(R.string.clipboard_chip_preview, ClipboardCore.preview(text))
             bar.visibility = View.VISIBLE
@@ -614,7 +614,7 @@ class PinyinImeService : InputMethodService(),
             prefs.dismissedClipHash = clipHash(text)
             prefs.dismissedClipAt = System.currentTimeMillis()
         }
-        clipboardBar?.visibility = View.GONE
+        clipboardBar?.visibility = View.INVISIBLE
     }
 
     /** Stable, privacy-safe hash for the persisted-dismiss record. */
@@ -885,7 +885,7 @@ class PinyinImeService : InputMethodService(),
     private fun updateComposingUi() {
         val tv = composingView ?: return
         if (!prefs.showComposing || composing.isEmpty() || sensitiveInput) {
-            tv.visibility = View.GONE
+            tv.visibility = View.INVISIBLE
             tv.text = ""
         } else {
             tv.visibility = View.VISIBLE
@@ -897,8 +897,10 @@ class PinyinImeService : InputMethodService(),
         if (sensitiveInput) {
             candidates = emptyList()
         }
+        // Keep the bar's layout space (INVISIBLE, not GONE) so the IME
+        // window height never jumps while typing.
         if (candidates.isEmpty()) {
-            candidateBar?.visibility = View.GONE
+            candidateBar?.visibility = View.INVISIBLE
             candidateGrid?.visibility = View.GONE
             gridExpanded = false
             updateExpandButton()

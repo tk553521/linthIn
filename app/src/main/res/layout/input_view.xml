@@ -17,7 +17,7 @@
         android:paddingEnd="12dp"
         android:textColor="@color/composing_text"
         android:textSize="14sp"
-        android:visibility="gone" />
+        android:visibility="invisible" />
 
     <!-- Clipboard suggestion chip: shows the current clip when it can be
          pasted; tap = paste, ✕ = dismiss this clip. -->
@@ -30,7 +30,7 @@
         android:orientation="horizontal"
         android:paddingStart="12dp"
         android:paddingEnd="4dp"
-        android:visibility="gone">
+        android:visibility="invisible">
 
         <TextView
             android:id="@+id/clipboard_chip"
@@ -66,7 +66,7 @@
         android:background="@color/candidate_bg"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:visibility="gone">
+        android:visibility="invisible">
 
         <androidx.recyclerview.widget.RecyclerView
             android:id="@+id/candidate_list"

@@ -17,3 +17,7 @@ dist/
 .idea/
 *.iml
 .vscode/
+
+# Session tooling
+.reasonix/
+reasonix.toml

@@ -5,44 +5,17 @@
     <string name="subtype_pinyin">拼音</string>
     <string name="settings_title">输入法设置</string>
 
-    <string name="main_title">林拼音输入法</string>
-    <string name="main_desc">一款轻量、离线的中文拼音输入法。\n支持全拼、候选词、中英切换、符号键盘与用户词频学习。</string>
-    <string name="btn_enable_ime">1. 启用输入法</string>
-    <string name="btn_select_ime">2. 选择为当前输入法</string>
-    <string name="btn_settings">输入法设置</string>
-    <string name="btn_test">打开测试输入框</string>
-    <string name="hint_test">点此测试拼音输入…</string>
     <string name="test_input_label">测试输入</string>
-    <string name="usage_hint">使用提示：\n· 中文模式输入拼音，候选栏点选汉字\n· 空格上屏首选候选\n· 回车上屏原始拼音\n· 点「中/英」切换中英文\n· 点「?123」进入符号键盘</string>
-    <string name="status_not_enabled">尚未启用，请先完成步骤 1 和 2</string>
-    <string name="status_enabled">输入法已启用</string>
-    <string name="status_selected">当前正在使用本输入法</string>
 
-    <string name="pref_fuzzy_pinyin">模糊拼音</string>
-    <string name="pref_fuzzy_pinyin_summary">开启后支持 zh/z、ch/c、sh/s、n/l、an/ang 等模糊匹配</string>
-    <string name="pref_cloud_hint">词库说明</string>
-    <string name="pref_cloud_hint_summary">当前使用内置离线词库，完全本地运行，无需联网</string>
-    <string name="pref_clear_user_dict">清除用户词频</string>
-    <string name="pref_clear_user_dict_summary">重置学习到的个人用词习惯</string>
-    <string name="pref_cleared">已清除用户词频</string>
-    <string name="pref_space_commit">空格上屏首选</string>
-    <string name="pref_space_commit_summary">中文模式下按空格直接上屏第一个候选词</string>
-    <string name="pref_show_composing">显示拼音组合栏</string>
-    <string name="pref_show_composing_summary">在候选栏上方显示当前正在输入的拼音</string>
 
     <string name="expand_candidates">展开候选</string>
     <string name="collapse_candidates">收起候选</string>
 
-    <string name="key_shift">切换大小写</string>
-    <string name="key_shift_caps">大写锁定</string>
-    <string name="key_delete">删除</string>
     <string name="key_copy">复制</string>
     <string name="key_paste">粘贴</string>
 
     <string name="clipboard_chip_preview">粘贴: %1$s</string>
     <string name="clipboard_dismiss">忽略此剪贴板内容</string>
-    <string name="pref_clipboard_suggest">剪贴板建议</string>
-    <string name="pref_clipboard_suggest_summary">键盘上方显示刚复制的文本，点击即可粘贴（密码框不显示）</string>
     <string name="toast_clipboard_empty">剪贴板为空</string>
     <string name="toast_copied_selection">已复制所选文字</string>
     <string name="toast_copied_all">已复制全部文字</string>
@@ -52,8 +25,4 @@
     <string name="toast_paste_forbidden">密码框禁止粘贴</string>
     <string name="toast_nothing_to_copy">没有可复制的内容</string>
 
-    <string name="clear_user_dict_title">清除用户词频？</string>
-    <string name="clear_user_dict_message">将重置学习到的个人用词排序，此操作无法撤销。</string>
-    <string name="clear_user_dict_confirm">清除</string>
-    <string name="clear_user_dict_cancel">取消</string>
 </resources>

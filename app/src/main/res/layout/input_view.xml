@@ -1,33 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/input_root"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:background="@drawable/bg_keyboard"
     android:orientation="vertical">
 
-    <!-- Composing pinyin bar. GONE when idle so the keyboard hugs the
-         host app (no huge empty panel above the keys); appears (+28dp,
-         one-time) on first keystroke. -->
     <TextView
         android:id="@+id/composing_text"
         android:layout_width="match_parent"
         android:layout_height="@dimen/composing_height"
-        android:background="@color/composing_bg"
         android:gravity="center_vertical"
-        android:paddingStart="12dp"
-        android:paddingEnd="12dp"
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp"
+        android:fontFamily="sans-serif-medium"
         android:textColor="@color/composing_text"
         android:textSize="14sp"
         android:visibility="gone" />
 
-    <!-- Clipboard suggestion chip: shows the current clip when it can be
-         pasted; tap = paste, ✕ = dismiss this clip. -->
     <LinearLayout
         android:id="@+id/clipboard_bar"
         android:layout_width="match_parent"
-        android:layout_height="40dp"
-        android:background="@color/composing_bg"
+        android:layout_height="48dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingStart="12dp"
@@ -37,38 +31,32 @@
         <TextView
             android:id="@+id/clipboard_chip"
             android:layout_width="0dp"
-            android:layout_height="wrap_content"
+            android:layout_height="44dp"
             android:layout_weight="1"
             android:background="@drawable/bg_chip"
             android:ellipsize="end"
             android:gravity="center_vertical"
             android:maxLines="1"
-            android:paddingStart="12dp"
-            android:paddingEnd="12dp"
-            android:paddingTop="6dp"
-            android:paddingBottom="6dp"
+            android:paddingStart="14dp"
+            android:paddingEnd="14dp"
             android:textColor="@color/composing_text"
             android:textSize="14sp" />
 
-        <ImageButton
+        <androidx.appcompat.widget.AppCompatImageButton
             android:id="@+id/btn_dismiss_clip"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
             android:contentDescription="@string/clipboard_dismiss"
             android:scaleType="center"
+            app:tint="@color/text_secondary"
             android:src="@drawable/ic_x" />
     </LinearLayout>
 
-    <!-- T9 syllable-choice chips: every legal pinyin chain the current
-         digit string can spell (先选拼音再选词). GONE while idle/letters;
-         only the T9 board with digits shows it. Scrolls when the chain
-         set overflows the panel width. -->
     <HorizontalScrollView
         android:id="@+id/t9_syllable_scroll"
         android:layout_width="match_parent"
-        android:layout_height="36dp"
-        android:background="@color/composing_bg"
+        android:layout_height="44dp"
         android:scrollbars="none"
         android:visibility="gone">
 
@@ -78,63 +66,133 @@
             android:layout_height="match_parent"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingStart="6dp"
-            android:paddingEnd="6dp" />
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp" />
     </HorizontalScrollView>
 
-    <!-- Candidate strip -->
-    <LinearLayout
-        android:id="@+id/candidate_bar"
+    <FrameLayout
         android:layout_width="match_parent"
-        android:layout_height="@dimen/candidate_height"
-        android:background="@color/candidate_bg"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:visibility="invisible">
+        android:layout_height="@dimen/candidate_height">
+
+        <LinearLayout
+            android:id="@+id/ime_toolbar"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="4dp"
+            android:paddingEnd="4dp">
+
+            <androidx.appcompat.widget.AppCompatImageButton
+                android:id="@+id/btn_tools"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/ime_tools"
+                app:tint="@color/primary"
+                android:src="@drawable/ic_grid" />
+
+            <TextView
+                android:id="@+id/input_mode_label"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:gravity="center_vertical"
+                android:fontFamily="sans-serif-medium"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:text="@string/ime_layout_qwerty"
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp" />
+
+            <androidx.appcompat.widget.AppCompatImageButton
+                android:id="@+id/btn_clipboard"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/ime_clipboard"
+                app:tint="@color/text_secondary"
+                android:src="@drawable/ic_clipboard" />
+            <androidx.appcompat.widget.AppCompatImageButton
+                android:id="@+id/btn_phrases"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/ime_phrases"
+                app:tint="@color/text_secondary"
+                android:src="@drawable/ic_book_open" />
+            <androidx.appcompat.widget.AppCompatImageButton
+                android:id="@+id/btn_edit"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/ime_edit"
+                app:tint="@color/text_secondary"
+                android:src="@drawable/ic_text_cursor" />
+            <androidx.appcompat.widget.AppCompatImageButton
+                android:id="@+id/btn_hide"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/ime_hide"
+                app:tint="@color/text_secondary"
+                android:src="@drawable/ic_hide_keyboard" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/candidate_bar"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@color/candidate_bg"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/candidate_list"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:overScrollMode="never" />
+
+            <androidx.appcompat.widget.AppCompatImageButton
+                android:id="@+id/btn_expand_candidates"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/expand_candidates"
+                app:tint="@color/primary"
+                android:src="@drawable/ic_chevron_down" />
+        </LinearLayout>
+    </FrameLayout>
+
+    <FrameLayout
+        android:id="@+id/input_body"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content">
+
+        <com.linthin.pinyinime.keyboard.KeyboardView
+            android:id="@+id/keyboard_view"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingTop="3dp"
+            android:paddingBottom="6dp"
+            android:paddingStart="3dp"
+            android:paddingEnd="3dp" />
 
         <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/candidate_list"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:overScrollMode="never" />
+            android:id="@+id/candidate_grid"
+            android:layout_width="match_parent"
+            android:layout_height="240dp"
+            android:padding="8dp"
+            android:clipToPadding="false"
+            android:overScrollMode="never"
+            android:visibility="gone" />
 
-        <View
-            android:layout_width="1dp"
-            android:layout_height="match_parent"
-            android:layout_marginTop="8dp"
-            android:layout_marginBottom="8dp"
-            android:background="@color/candidate_divider" />
-
-        <ImageButton
-            android:id="@+id/btn_expand_candidates"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:layout_gravity="center_vertical"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:contentDescription="@string/expand_candidates"
-            android:scaleType="center"
-            android:src="@drawable/ic_chevron_down" />
-    </LinearLayout>
-
-    <!-- Expanded candidate grid (optional) -->
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/candidate_grid"
-        android:layout_width="match_parent"
-        android:layout_height="@dimen/candidate_grid_height"
-        android:background="@color/candidate_bg"
-        android:padding="4dp"
-        android:visibility="gone" />
-
-    <!-- Keyboard area: stretches to fill the window above the system
-         navigation bar inset (padding applied by the IME service), so the
-         bottom key row is never hidden under the nav bar. -->
-    <com.linthin.pinyinime.keyboard.KeyboardView
-        android:id="@+id/keyboard_view"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:paddingTop="4dp"
-        android:paddingBottom="4dp"
-        android:paddingStart="3dp"
-        android:paddingEnd="3dp" />
+        <FrameLayout
+            android:id="@+id/tool_panel_host"
+            android:layout_width="match_parent"
+            android:layout_height="240dp"
+            android:visibility="gone" />
+    </FrameLayout>
 </LinearLayout>

@@ -4,14 +4,20 @@ import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
+import android.content.res.Configuration
 import android.inputmethodservice.InputMethodService
+import android.os.Build
 import android.text.InputType
+import android.view.ContextThemeWrapper
 import android.view.KeyEvent
+import android.view.LayoutInflater
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.widget.HorizontalScrollView
+import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -19,6 +25,7 @@ import android.widget.Toast
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import androidx.core.view.WindowCompat
 import com.linthin.pinyinime.engine.Candidate
 import com.linthin.pinyinime.engine.ClipboardCore
 import com.linthin.pinyinime.engine.PinyinDictionary
@@ -29,10 +36,13 @@ import com.linthin.pinyinime.engine.UserDictionary
 import com.linthin.pinyinime.engine.UserPhraseCore
 import com.linthin.pinyinime.engine.UserPhrases
 import com.linthin.pinyinime.keyboard.CandidateAdapter
+import com.linthin.pinyinime.keyboard.EditorFieldPolicy
+import com.linthin.pinyinime.keyboard.ImeToolPanel
 import com.linthin.pinyinime.keyboard.KeyDef
 import com.linthin.pinyinime.keyboard.KeyType
 import com.linthin.pinyinime.keyboard.KeyboardView
 import com.linthin.pinyinime.prefs.ImePrefs
+import com.linthin.pinyinime.ui.SettingsActivity
 
 /**
  * Main InputMethodService implementing a full-pinyin Chinese IME.
@@ -49,6 +59,7 @@ import com.linthin.pinyinime.prefs.ImePrefs
  */
 class PinyinImeService : InputMethodService(),
     KeyboardView.Listener,
+    ImeToolPanel.Listener,
     SharedPreferences.OnSharedPreferenceChangeListener {
 
     private lateinit var prefs: ImePrefs
@@ -68,6 +79,16 @@ class PinyinImeService : InputMethodService(),
     private var dismissClipBtn: ImageButton? = null
     private var t9SyllableBar: LinearLayout? = null
     private var t9SyllableScroll: HorizontalScrollView? = null
+    private var toolbar: View? = null
+    private var modeLabel: TextView? = null
+    private var toolPanelHost: FrameLayout? = null
+    private var toolPanel: ImeToolPanel? = null
+    private var activeTool: ImeToolPanel.Page? = null
+    private var bodyHeight = 0
+    private var lastInputType: Int? = null
+    private var resetBoardOnStartView = true
+    private var symbolReturnBoard = KeyboardView.Board.LETTERS
+    private lateinit var inputUiContext: Context
     /** T9 chain the user picked (e.g. "wo'cao"); null = auto. */
     private var selectedT9Chain: String? = null
 
@@ -142,12 +163,37 @@ class PinyinImeService : InputMethodService(),
 
     override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
         engine.fuzzyEnabled = prefs.fuzzyPinyin
-        // Re-search with the new fuzzy setting if a pinyin buffer is active.
-        refreshCandidates()
+        parseEditorInfo(currentInputEditorInfo)
+        if (key == ImePrefs.KEY_THEME_MODE && inputView != null) {
+            keyboardView?.cancelPendingActions()
+            setInputView(onCreateInputView())
+        }
+        applyKeyboardPreferences()
+        if (key == ImePrefs.KEY_KEYBOARD_LAYOUT && chineseComposingAllowed) {
+            val preferred = preferredBoard()
+            if (keyboardView?.board != preferred) {
+                if (preferred == KeyboardView.Board.T9) onT9Switch() else {
+                    if (finishCompositionForTool()) keyboardView?.board = preferred
+                }
+            }
+        }
+        if (key == ImePrefs.KEY_INCOGNITO || key == ImePrefs.KEY_CLIPBOARD_SUGGEST) {
+            currentClipText = if (shouldReadClipboardAutomatically() && isInputViewShown) readClipText() else null
+        }
+        if (key == ImePrefs.KEY_FUZZY || key == ImePrefs.KEY_INCOGNITO) refreshCandidates()
+        updateComposingUi()
+        updateClipboardSuggestion()
+        updateModeLabel()
+        renderToolPanel()
     }
 
     override fun onCreateInputView(): View {
-        val view = layoutInflater.inflate(R.layout.input_view, null)
+        val previousBoard = keyboardView?.board
+        activeTool = null
+        gridExpanded = false
+        bodyHeight = 0
+        inputUiContext = themedInputContext()
+        val view = LayoutInflater.from(inputUiContext).inflate(R.layout.input_view, null)
         inputView = view
         composingView = view.findViewById(R.id.composing_text)
         candidateBar = view.findViewById(R.id.candidate_bar)
@@ -155,6 +201,17 @@ class PinyinImeService : InputMethodService(),
         candidateGrid = view.findViewById(R.id.candidate_grid)
         expandBtn = view.findViewById(R.id.btn_expand_candidates)
         keyboardView = view.findViewById(R.id.keyboard_view)
+        toolbar = view.findViewById(R.id.ime_toolbar)
+        modeLabel = view.findViewById(R.id.input_mode_label)
+        toolPanelHost = view.findViewById(R.id.tool_panel_host)
+        toolPanel = ImeToolPanel(inputUiContext, this).also {
+            toolPanelHost?.addView(it, FrameLayout.LayoutParams(-1, -1))
+        }
+        view.findViewById<View>(R.id.btn_tools).setOnClickListener { showToolPanel(ImeToolPanel.Page.TOOLS) }
+        view.findViewById<View>(R.id.btn_clipboard).setOnClickListener { showToolPanel(ImeToolPanel.Page.CLIPBOARD) }
+        view.findViewById<View>(R.id.btn_phrases).setOnClickListener { showToolPanel(ImeToolPanel.Page.PHRASES) }
+        view.findViewById<View>(R.id.btn_edit).setOnClickListener { showToolPanel(ImeToolPanel.Page.EDIT) }
+        view.findViewById<View>(R.id.btn_hide).setOnClickListener { requestHideSelf(0) }
 
         // Keep the whole panel above the system navigation bar: with a
         // 3-button nav bar (or gesture hint bar) the bottom key row would
@@ -173,7 +230,18 @@ class PinyinImeService : InputMethodService(),
             adapter = stripAdapter
         }
         candidateGrid?.apply {
-            layoutManager = GridLayoutManager(this@PinyinImeService, 5)
+            layoutManager = GridLayoutManager(inputUiContext, 4).apply {
+                spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
+                    override fun getSpanSize(position: Int): Int {
+                        val word = gridAdapter?.currentList?.getOrNull(position)?.word.orEmpty()
+                        return when {
+                            word.length > 8 -> 4
+                            word.length > 3 -> 2
+                            else -> 1
+                        }
+                    }
+                }
+            }
             adapter = gridAdapter
         }
 
@@ -191,39 +259,63 @@ class PinyinImeService : InputMethodService(),
         keyboardView?.chineseMode = chineseMode
         keyboardView?.shiftOn = shiftOn
         keyboardView?.capsLock = capsLock
-
+        val policy = fieldPolicy()
+        keyboardView?.board = previousBoard ?: policy.board
+        keyboardView?.phoneMode = policy.phone
+        applyKeyboardPreferences()
+        window?.window?.let { imeWindow ->
+            imeWindow.navigationBarColor = inputUiContext.getColor(
+                if (Build.VERSION.SDK_INT >= 26) R.color.keyboard_bg else R.color.hero_bg
+            )
+            WindowCompat.getInsetsController(imeWindow, imeWindow.decorView).isAppearanceLightNavigationBars =
+                inputUiContext.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK != Configuration.UI_MODE_NIGHT_YES
+        }
+        updateModeLabel()
+        updateComposingUi()
+        updateCandidatesUi()
+        updateT9SyllableUi()
+        renderToolPanel()
         return view
     }
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
+        val inputType = attribute?.inputType ?: InputType.TYPE_NULL
+        val fieldChanged = inputType != lastInputType
+        lastInputType = inputType
+        resetBoardOnStartView = !restarting || fieldChanged
         parseEditorInfo(attribute)
         // A held key must never leak into the next field (M09).
         keyboardView?.cancelPendingActions()
-        if (!restarting) {
-            clearComposing(updateIc = false)
-            // Fresh session: reset board and shift/caps/mode state.
-            keyboardView?.board = KeyboardView.Board.LETTERS
+        if (resetBoardOnStartView) {
+            clearComposing(updateIc = restarting)
+            activeTool = null
+            // Respect the user's layout in text fields and the editor's field type.
+            keyboardView?.board = fieldPolicy().board
             shiftOn = false
             capsLock = false
             keyboardView?.shiftOn = false
             keyboardView?.capsLock = false
-            chineseMode = true
-            keyboardView?.chineseMode = true
+            chineseMode = chineseComposingAllowed
+            keyboardView?.chineseMode = chineseMode
             gridExpanded = false
-            editorAction = attribute?.imeOptions?.and(EditorInfo.IME_MASK_ACTION)
-                ?: EditorInfo.IME_ACTION_NONE
-        } else {
-            // Restarting the same session keeps composing; refresh flags only.
-            editorAction = attribute?.imeOptions?.and(EditorInfo.IME_MASK_ACTION)
-                ?: EditorInfo.IME_ACTION_NONE
         }
+        applyKeyboardPreferences()
+        updateModeLabel()
+        updateBodyVisibility()
     }
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         parseEditorInfo(info)
         engine.fuzzyEnabled = prefs.fuzzyPinyin
+        if (resetBoardOnStartView) {
+            keyboardView?.board = fieldPolicy().board
+            chineseMode = chineseComposingAllowed
+        }
+        resetBoardOnStartView = false
+        keyboardView?.phoneMode = fieldPolicy().phone
+        applyKeyboardPreferences()
         keyboardView?.chineseMode = chineseMode
         // New editor: a lock from the previous field must never survive
         // (privacy: stale pinyin chips over a fresh, possibly sensitive field).
@@ -234,6 +326,8 @@ class PinyinImeService : InputMethodService(),
         // Editor changed: re-evaluate the clipboard chip for this field
         // (password fields hide it, normal fields show it again).
         updateClipboardSuggestion()
+        updateModeLabel()
+        renderToolPanel()
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
@@ -241,13 +335,26 @@ class PinyinImeService : InputMethodService(),
         // Only cancel pending touch tasks and collapse the grid; do NOT
         // finalize raw pinyin here (C3 / D2).
         keyboardView?.cancelPendingActions()
+        activeTool = null
         collapseGrid()
+        updateBodyVisibility()
     }
 
     override fun onFinishInput() {
         cancelComposingInEditor()
         pendingHardKeyUp = KeyEvent.KEYCODE_UNKNOWN
         super.onFinishInput()
+    }
+
+    override fun onUpdateSelection(oldSelStart: Int, oldSelEnd: Int, newSelStart: Int, newSelEnd: Int,
+                                   candidatesStart: Int, candidatesEnd: Int) {
+        super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        // Editors can clear their text or move the caret without sending a key to the IME.
+        if (composing.isNotEmpty() &&
+            (newSelStart != candidatesEnd || newSelEnd != candidatesEnd || candidatesStart < 0)) {
+            currentInputConnection?.finishComposingText()
+            clearInternalComposingState()
+        }
     }
 
     override fun onEvaluateFullscreenMode(): Boolean = false
@@ -259,36 +366,191 @@ class PinyinImeService : InputMethodService(),
      */
     @SuppressLint("InlinedApi")
     private fun parseEditorInfo(info: EditorInfo?) {
-        val inputType = info?.inputType ?: 0
-        val cls = inputType and InputType.TYPE_MASK_CLASS
-        val variation = inputType and InputType.TYPE_MASK_VARIATION
+        val policy = EditorFieldPolicy.from(info, prefs.keyboardLayout == ImePrefs.LAYOUT_T9, prefs.incognito)
+        legacyKeyMode = policy.legacy
+        sensitiveInput = policy.sensitive
+        learningAllowed = policy.learningAllowed
+        chineseComposingAllowed = policy.chineseAllowed
+        editorAction = policy.action
+        keyboardView?.enterLabel = getString(policy.enterLabel)
+    }
 
-        legacyKeyMode = inputType == InputType.TYPE_NULL
+    private fun fieldPolicy() = EditorFieldPolicy.from(
+        currentInputEditorInfo, prefs.keyboardLayout == ImePrefs.LAYOUT_T9, prefs.incognito
+    )
 
-        val isPassword =
-            (cls == InputType.TYPE_CLASS_TEXT &&
-                (variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
-                    variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
-                    variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD)) ||
-                (cls == InputType.TYPE_CLASS_NUMBER &&
-                    variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD)
-        sensitiveInput = isPassword
+    private fun preferredBoard() = if (prefs.keyboardLayout == ImePrefs.LAYOUT_T9)
+        KeyboardView.Board.T9 else KeyboardView.Board.LETTERS
 
-        val noPersonalizedLearning =
-            info?.imeOptions?.and(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0
-        learningAllowed = !sensitiveInput && !noPersonalizedLearning
-
-        chineseComposingAllowed = when {
-            sensitiveInput -> false
-            cls == InputType.TYPE_CLASS_TEXT -> when (variation) {
-                InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
-                InputType.TYPE_TEXT_VARIATION_EMAIL_SUBJECT,
-                InputType.TYPE_TEXT_VARIATION_URI -> false
-                else -> true
-            }
-            // number, phone, datetime fields: direct input only
-            else -> false
+    private fun themedInputContext(): Context {
+        val configuration = Configuration(resources.configuration)
+        val nightMode = when (prefs.themeMode) {
+            ImePrefs.THEME_LIGHT -> Configuration.UI_MODE_NIGHT_NO
+            ImePrefs.THEME_DARK -> Configuration.UI_MODE_NIGHT_YES
+            else -> configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
         }
+        configuration.uiMode = (configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or nightMode
+        return ContextThemeWrapper(createConfigurationContext(configuration), R.style.Theme_LinthPinyinIME)
+    }
+
+    private fun applyKeyboardPreferences() {
+        keyboardView?.apply {
+            numberRowEnabled = prefs.numberRow
+            keyboardHeightPercent = prefs.keyboardHeightPercent
+            hapticEnabled = prefs.hapticFeedback
+            soundEnabled = prefs.soundFeedback
+            enterLabel = getString(fieldPolicy().enterLabel)
+        }
+    }
+
+    private fun updateModeLabel() {
+        keyboardView?.returnLabel = when {
+            keyboardView?.board == KeyboardView.Board.NUMBER && fieldPolicy().board == KeyboardView.Board.NUMBER -> getString(R.string.ime_mode_symbols)
+            keyboardView?.board == KeyboardView.Board.SYMBOLS1 || keyboardView?.board == KeyboardView.Board.SYMBOLS2 -> when (symbolReturnBoard) {
+                KeyboardView.Board.NUMBER -> "123"
+                KeyboardView.Board.T9 -> "拼音"
+                else -> "ABC"
+            }
+            else -> "ABC"
+        }
+        val label = when {
+            sensitiveInput -> R.string.ime_mode_password
+            prefs.incognito -> R.string.ime_mode_private
+            keyboardView?.board == KeyboardView.Board.NUMBER ->
+                if (fieldPolicy().phone) R.string.ime_layout_phone else R.string.ime_layout_number
+            keyboardView?.board == KeyboardView.Board.SYMBOLS1 || keyboardView?.board == KeyboardView.Board.SYMBOLS2 -> R.string.ime_mode_symbols
+            !chineseMode -> R.string.ime_mode_english
+            keyboardView?.board == KeyboardView.Board.T9 -> R.string.ime_layout_t9
+            else -> R.string.ime_layout_qwerty
+        }
+        modeLabel?.setText(label)
+    }
+
+    /** Keep the tool/candidate surface as tall as the keyboard it replaces. */
+    private fun prepareReplacementHeight(view: View?) {
+        val keyboard = keyboardView
+        if (keyboard?.visibility == View.VISIBLE && keyboard.height > 0) bodyHeight = keyboard.height
+        val height = if (bodyHeight > 0) bodyHeight else dp(240)
+        view?.layoutParams = view?.layoutParams?.apply { this.height = height }
+    }
+
+    private fun updateBodyVisibility() {
+        keyboardView?.visibility = if (gridExpanded || activeTool != null) View.GONE else View.VISIBLE
+        candidateGrid?.visibility = if (gridExpanded && activeTool == null) View.VISIBLE else View.GONE
+        toolPanelHost?.visibility = if (activeTool != null) View.VISIBLE else View.GONE
+    }
+
+    private fun showToolPanel(page: ImeToolPanel.Page) {
+        if (activeTool == page) {
+            onCloseTools()
+            return
+        }
+        prepareReplacementHeight(toolPanelHost)
+        keyboardView?.cancelPendingActions()
+        gridExpanded = false
+        activeTool = page
+        if (page == ImeToolPanel.Page.CLIPBOARD) {
+            // Reading a clipboard panel is an explicit user action, including in incognito mode.
+            currentClipText = if (sensitiveInput) null else readClipText()
+        }
+        renderToolPanel()
+        updateCandidatesUi()
+        updateBodyVisibility()
+    }
+
+    private fun renderToolPanel() {
+        val page = activeTool ?: return
+        toolPanel?.render(page, prefs, keyboardView?.board ?: preferredBoard(), currentClipText, sensitiveInput)
+    }
+
+    override fun onCloseTools() {
+        activeTool = null
+        updateCandidatesUi()
+        updateBodyVisibility()
+    }
+
+    override fun onChooseLayout(board: KeyboardView.Board) {
+        if (board == KeyboardView.Board.T9) {
+            chineseMode = chineseComposingAllowed
+            onT9Switch()
+        } else {
+            if (!finishCompositionForTool()) return
+            keyboardView?.board = board
+            if (board == KeyboardView.Board.LETTERS) {
+                chineseMode = chineseComposingAllowed
+                prefs.keyboardLayout = ImePrefs.LAYOUT_QWERTY
+            }
+        }
+        keyboardView?.chineseMode = chineseMode
+        updateModeLabel()
+        onCloseTools()
+    }
+
+    override fun onOpenSettings(section: String) {
+        startActivity(Intent(this, SettingsActivity::class.java)
+            .putExtra(SettingsActivity.EXTRA_SECTION, section)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        requestHideSelf(0)
+    }
+
+    override fun onToggleIncognito() {
+        prefs.incognito = !prefs.incognito
+        Toast.makeText(this, if (prefs.incognito) R.string.ime_incognito_on else R.string.ime_incognito_off,
+            Toast.LENGTH_SHORT).show()
+    }
+
+    override fun onPasteClip(text: String) = pasteText(text)
+
+    override fun onInsertPhrase(text: String) {
+        if (sensitiveInput) return
+        if (!finishCompositionForTool()) return
+        val filtered = filterForField(text)
+        if (filtered.isNotEmpty()) {
+            commitDirect(filtered)
+            onCloseTools()
+        } else Toast.makeText(this, R.string.toast_paste_filtered, Toast.LENGTH_SHORT).show()
+    }
+
+    override fun onEditText(action: ImeToolPanel.EditAction) {
+        when (action) {
+            ImeToolPanel.EditAction.COPY -> onCopyKey()
+            ImeToolPanel.EditAction.PASTE -> onPasteKey()
+            ImeToolPanel.EditAction.LEFT -> onMoveCursor(-1)
+            ImeToolPanel.EditAction.RIGHT -> onMoveCursor(1)
+            ImeToolPanel.EditAction.SELECT_ALL -> {
+                if (finishCompositionForTool()) currentInputConnection?.performContextMenuAction(android.R.id.selectAll)
+            }
+            ImeToolPanel.EditAction.CUT -> {
+                if (sensitiveInput) {
+                    Toast.makeText(this, R.string.toast_copy_forbidden, Toast.LENGTH_SHORT).show()
+                } else if (finishCompositionForTool()) {
+                    currentInputConnection?.performContextMenuAction(android.R.id.cut)
+                }
+            }
+        }
+    }
+
+    override fun onMoveCursor(delta: Int) {
+        if (delta == 0 || !finishCompositionForTool()) return
+        val ic = currentInputConnection ?: return
+        val key = if (delta < 0) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT
+        repeat(kotlin.math.abs(delta).coerceAtMost(40)) {
+            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, key))
+            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, key))
+        }
+    }
+
+    /** A layout/tool operation must never discard an unfinished input buffer. */
+    private fun finishCompositionForTool(): Boolean {
+        if (composing.isEmpty()) return true
+        val first = candidates.firstOrNull()?.takeIf { it.matchedLength >= composing.length }
+        if (first != null) {
+            commitCandidate(first)
+            return composing.isEmpty()
+        }
+        if (!commitComposing(composing.toString())) return false
+        clearInternalComposingState()
+        return true
     }
 
     override fun onKey(key: KeyDef) {
@@ -301,14 +563,20 @@ class PinyinImeService : InputMethodService(),
             KeyType.MODE -> toggleMode()
             KeyType.SYMBOL -> onSymbolSwitch()
             KeyType.LETTER -> {
-                // T9 digits in the buffer cannot be converted back to letters
-                // unambiguously, so drop them the same way other paths end
-                // composing (cancel span + clear state). Letter buffers are
-                // kept: they are still valid on the letters board.
-                if (composing.any { it in '0'..'9' }) {
-                    clearComposing(updateIc = true)
+                val board = keyboardView?.board
+                val fromSymbols = board == KeyboardView.Board.SYMBOLS1 || board == KeyboardView.Board.SYMBOLS2
+                if (board == KeyboardView.Board.NUMBER && fieldPolicy().board == KeyboardView.Board.NUMBER) {
+                    onSymbolSwitch()
+                } else if (finishCompositionForTool()) {
+                    // ABC on the nine-key board gives direct English typing.
+                    if (board == KeyboardView.Board.T9) chineseMode = false
+                    keyboardView?.board = when {
+                        fromSymbols -> symbolReturnBoard
+                        chineseMode && chineseComposingAllowed -> preferredBoard()
+                        else -> KeyboardView.Board.LETTERS
+                    }
+                    keyboardView?.chineseMode = chineseMode
                 }
-                keyboardView?.board = KeyboardView.Board.LETTERS
             }
             KeyType.COMMA, KeyType.PERIOD -> {
                 // Commit pending raw pinyin once, then insert the punctuation.
@@ -349,6 +617,7 @@ class PinyinImeService : InputMethodService(),
             KeyType.COPY -> onCopyKey()
             KeyType.PASTE -> onPasteKey()
         }
+        updateModeLabel()
     }
 
     override fun onKeyLongPress(key: KeyDef) {
@@ -473,7 +742,7 @@ class PinyinImeService : InputMethodService(),
             }
             return
         }
-        commitDirect(" ")
+        filterForField(" ").takeIf { it.isNotEmpty() }?.let { commitDirect(it) }
     }
 
     private fun onEnter() {
@@ -514,6 +783,11 @@ class PinyinImeService : InputMethodService(),
         }
         chineseMode = !chineseMode
         keyboardView?.chineseMode = chineseMode
+        if (keyboardView?.board == KeyboardView.Board.T9 && !chineseMode) {
+            keyboardView?.board = KeyboardView.Board.LETTERS
+        } else if (chineseMode && chineseComposingAllowed && keyboardView?.board == KeyboardView.Board.LETTERS) {
+            keyboardView?.board = preferredBoard()
+        }
         // reset shift visuals
         if (!chineseMode) {
             // keep shift state
@@ -527,15 +801,17 @@ class PinyinImeService : InputMethodService(),
 
     private fun onSymbolSwitch() {
         val kv = keyboardView ?: return
+        if (!finishCompositionForTool()) return
         when (kv.board) {
-            KeyboardView.Board.LETTERS -> kv.board = KeyboardView.Board.SYMBOLS1
+            KeyboardView.Board.LETTERS, KeyboardView.Board.T9, KeyboardView.Board.NUMBER -> {
+                symbolReturnBoard = kv.board
+                kv.board = KeyboardView.Board.SYMBOLS1
+            }
             KeyboardView.Board.SYMBOLS1 -> kv.board = KeyboardView.Board.SYMBOLS2
             KeyboardView.Board.SYMBOLS2 -> {
                 // "123" / "符" on page2 returns to page1
                 kv.board = KeyboardView.Board.SYMBOLS1
             }
-            // T9 has no symbol key; nothing to do.
-            KeyboardView.Board.T9 -> Unit
         }
     }
 
@@ -551,6 +827,9 @@ class PinyinImeService : InputMethodService(),
             composing.append(digits)
         }
         kv.board = KeyboardView.Board.T9
+        if (chineseComposingAllowed && prefs.keyboardLayout != ImePrefs.LAYOUT_T9) {
+            prefs.keyboardLayout = ImePrefs.LAYOUT_T9
+        }
         // refreshCandidates() re-searches with engine.searchT9 on the digit
         // buffer and re-sets the editor composing span to the digit string.
         refreshCandidates()
@@ -561,9 +840,14 @@ class PinyinImeService : InputMethodService(),
     // ------------------------------------------------------------------
 
     private val clipListener = ClipboardManager.OnPrimaryClipChangedListener {
-        currentClipText = readClipText()
+        currentClipText = if (shouldReadClipboardAutomatically() ||
+            (activeTool == ImeToolPanel.Page.CLIPBOARD && !sensitiveInput)) readClipText() else null
         updateClipboardSuggestion()
+        if (activeTool == ImeToolPanel.Page.CLIPBOARD) renderToolPanel()
     }
+
+    private fun shouldReadClipboardAutomatically() =
+        prefs.clipboardSuggest && !prefs.incognito && !sensitiveInput
 
     /**
      * Reads the current clip as plain text, already clamped to
@@ -591,7 +875,7 @@ class PinyinImeService : InputMethodService(),
         // and the listener is attached for the visible period only —
         // a hidden keyboard has no reason to watch the clipboard.
         clipboardCore.reset()
-        currentClipText = readClipText()
+        currentClipText = if (shouldReadClipboardAutomatically()) readClipText() else null
         clipboardManager?.addPrimaryClipChangedListener(clipListener)
         updateClipboardSuggestion()
     }
@@ -604,6 +888,9 @@ class PinyinImeService : InputMethodService(),
         clipboardBar?.visibility = View.GONE
         composingView?.visibility = View.GONE
         t9SyllableScroll?.visibility = View.GONE
+        currentClipText = null
+        activeTool = null
+        updateBodyVisibility()
     }
 
     /**
@@ -614,7 +901,7 @@ class PinyinImeService : InputMethodService(),
         val bar = clipboardBar ?: return
         val text = clipboardCore.suggestion(
             clip = currentClipText,
-            enabled = prefs.clipboardSuggest,
+            enabled = prefs.clipboardSuggest && !prefs.incognito && composing.isEmpty() && activeTool == null,
             sensitiveInput = sensitiveInput,
             hashOf = ::clipHash
         )
@@ -687,6 +974,15 @@ class PinyinImeService : InputMethodService(),
             Toast.makeText(this, R.string.toast_clipboard_empty, Toast.LENGTH_SHORT).show()
             return
         }
+        pasteText(text)
+    }
+
+    /** Paste the displayed snapshot when a clipboard preview is tapped. */
+    private fun pasteText(text: String) {
+        if (sensitiveInput) {
+            Toast.makeText(this, R.string.toast_paste_forbidden, Toast.LENGTH_SHORT).show()
+            return
+        }
         if (composing.isNotEmpty()) {
             icFinishComposing()
             clearInternalComposingState()
@@ -742,10 +1038,10 @@ class PinyinImeService : InputMethodService(),
         }
         bar.removeAllViews()
         for (chain in options) {
-            val chip = TextView(this)
+            val chip = TextView(inputUiContext)
             chip.text = chain
             chip.textSize = 12f
-            chip.setTextColor(getColor(R.color.composing_text))
+            chip.setTextColor(inputUiContext.getColor(R.color.composing_text))
             chip.setBackgroundResource(
                 if (chain == selectedT9Chain) {
                     R.drawable.bg_chip_selected
@@ -754,9 +1050,12 @@ class PinyinImeService : InputMethodService(),
                 }
             )
             if (chain == selectedT9Chain) {
-                chip.setTextColor(getColor(R.color.white))
+                chip.setTextColor(inputUiContext.getColor(R.color.action_text))
             }
-            chip.setPadding(dp(10), dp(4), dp(10), dp(4))
+            chip.setPadding(dp(12), dp(8), dp(12), dp(8))
+            chip.gravity = android.view.Gravity.CENTER
+            chip.minHeight = dp(40)
+            chip.isSelected = chain == selectedT9Chain
             val lp = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -918,6 +1217,8 @@ class PinyinImeService : InputMethodService(),
         else T9Map.toDigits(buffer)
 
     private fun commitCandidate(candidate: Candidate) {
+        // A DiffUtil update may finish after the editor or composing buffer changed.
+        if (composing.isEmpty() || sensitiveInput || candidate !in candidates) return
         val word = candidate.word
         val matched = candidate.matchedLength.coerceIn(1, composing.length)
 
@@ -1033,25 +1334,24 @@ class PinyinImeService : InputMethodService(),
         if (sensitiveInput) {
             candidates = emptyList()
         }
-        // Keep the bar's layout space (INVISIBLE, not GONE) so the IME
-        // window height never jumps while typing.
         if (candidates.isEmpty()) {
-            candidateBar?.visibility = View.INVISIBLE
+            candidateBar?.visibility = View.GONE
+            toolbar?.visibility = View.VISIBLE
             candidateGrid?.visibility = View.GONE
             gridExpanded = false
             updateExpandButton()
             stripAdapter?.submit(emptyList())
             gridAdapter?.submit(emptyList())
+            updateBodyVisibility()
+            updateClipboardSuggestion()
             return
         }
-        candidateBar?.visibility = View.VISIBLE
+        candidateBar?.visibility = if (activeTool == null) View.VISIBLE else View.GONE
+        toolbar?.visibility = if (activeTool == null) View.GONE else View.VISIBLE
         stripAdapter?.submit(candidates)
         gridAdapter?.submit(candidates)
-        if (gridExpanded) {
-            candidateGrid?.visibility = View.VISIBLE
-        } else {
-            candidateGrid?.visibility = View.GONE
-        }
+        updateBodyVisibility()
+        updateClipboardSuggestion()
         updateExpandButton()
     }
 
@@ -1066,6 +1366,8 @@ class PinyinImeService : InputMethodService(),
 
     private fun toggleGrid() {
         if (candidates.isEmpty()) return
+        if (!gridExpanded) prepareReplacementHeight(candidateGrid)
+        keyboardView?.cancelPendingActions()
         gridExpanded = !gridExpanded
         updateCandidatesUi()
     }
@@ -1074,6 +1376,7 @@ class PinyinImeService : InputMethodService(),
         if (!gridExpanded) return
         gridExpanded = false
         candidateGrid?.visibility = View.GONE
+        updateBodyVisibility()
         updateExpandButton()
     }
 
@@ -1086,6 +1389,14 @@ class PinyinImeService : InputMethodService(),
         }
 
         when (keyCode) {
+            KeyEvent.KEYCODE_BACK -> {
+                if (activeTool != null || gridExpanded) {
+                    pendingHardKeyUp = keyCode
+                    onCloseTools()
+                    collapseGrid()
+                    return true
+                }
+            }
             KeyEvent.KEYCODE_DEL -> {
                 if (composing.isNotEmpty()) {
                     pendingHardKeyUp = keyCode

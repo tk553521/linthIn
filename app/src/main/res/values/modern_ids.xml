@@ -1,0 +1,12 @@
+<resources>
+    <item name="home_test_modes" type="id" />
+    <item name="home_preview" type="id" />
+    <item name="home_status_title" type="id" />
+    <item name="btn_settings" type="id" />
+    <item name="btn_enable" type="id" />
+    <item name="btn_select" type="id" />
+    <item name="btn_test" type="id" />
+    <item name="label_test_input" type="id" />
+    <item name="status_text" type="id" />
+    <item name="test_input" type="id" />
+</resources>

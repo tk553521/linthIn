@@ -2,6 +2,6 @@
 <!-- Selected chip: primary color fill, white text. -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="rectangle">
-    <solid android:color="@color/primary" />
+    <solid android:color="@color/action_bg" />
     <corners android:radius="16dp" />
 </shape>

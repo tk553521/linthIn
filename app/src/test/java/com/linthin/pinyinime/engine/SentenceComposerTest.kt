@@ -209,4 +209,43 @@ class SentenceComposerTest {
         assertTrue(results.isNotEmpty())
         assertTrue("compose took too long: ${elapsed}ms", elapsed < 3000)
     }
+
+    @Test
+    fun dictionaryWordsSurviveAlternativeSyllableBoundariesInsideSentences() {
+        val composer = SentenceComposer(dict(
+            Triple("wo", "我", 10000), Triple("le", "了", 9000),
+            Triple("nang", "囊", 3000), Triple("nanguo", "难过", 2000),
+            Triple("qun", "群", 3000), Triple("qunian", "去年", 2000),
+            Triple("bing", "并", 3000), Triple("binguan", "宾馆", 2000),
+            Triple("bang", "帮", 3000), Triple("bangongshi", "办公室", 2000)
+        ), noUserScore)
+        for ((input, expected) in listOf(
+            "nanguole" to "难过了", "woqunian" to "我去年",
+            "binguanle" to "宾馆了", "bangongshile" to "办公室了"
+        )) {
+            val results = composer.composePinyin(input)
+            assertEquals("wrong sentence for $input: $results", expected, results.first().text)
+            assertEquals(input.length, results.first().matchedLength)
+        }
+    }
+
+    @Test
+    fun umlautSpellingUsesTheSameDictionaryEdges() {
+        val composer = SentenceComposer(dict(
+            Triple("lve", "略", 5000), Triple("le", "了", 9000)
+        ), noUserScore)
+        for (input in listOf("lvele", "luele", "lüele")) {
+            val result = composer.composePinyin(input).first()
+            assertEquals("略了", result.text)
+            assertEquals(5, result.matchedLength)
+        }
+    }
+
+    @Test
+    fun supplementaryCharacterDoesNotReceiveATwoCharacterWordBonus() {
+        val composer = SentenceComposer(dict(
+            Triple("xi", "喜", 1000), Triple("xi", "𠮷", 100)
+        ), noUserScore)
+        assertEquals("喜", composer.composePinyin("xi").first().text)
+    }
 }

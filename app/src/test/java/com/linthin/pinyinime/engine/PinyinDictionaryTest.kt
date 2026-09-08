@@ -39,6 +39,18 @@ class PinyinDictionaryTest {
         })
     }
 
+    private fun supplementaryEntries(): List<DictEntry> =
+        RuntimeEnvironment.getApplication().assets.open("dict/unihan_chars.txt")
+            .bufferedReader(Charsets.UTF_8).use { reader ->
+                reader.lineSequence()
+                    .filter { it.isNotBlank() && !it.startsWith("#") }
+                    .map { line ->
+                        val parts = line.split(' ')
+                        DictEntry(parts[0], parts[1], parts[2].toInt())
+                    }
+                    .toList()
+            }
+
     @Test
     fun realDictionaryLoadsWithSubstantialVocabulary() {
         val e = engine()
@@ -46,6 +58,77 @@ class PinyinDictionaryTest {
         assertTrue("时间 must exist", e.search("shijian").any { it.word == "时间" })
         assertTrue("我们 must exist", e.search("women").any { it.word == "我们" })
         assertTrue("吃饭 must exist", e.search("chifan").any { it.word == "吃饭" })
+    }
+
+    @Test
+    fun all8105StandardCharactersHaveSingleCharacterCandidates() {
+        val standard = checkNotNull(javaClass.getResourceAsStream("/dict/unihan_standard_chars.txt"))
+            .bufferedReader(Charsets.UTF_8).use { reader ->
+                reader.lineSequence().filter { it.isNotBlank() && !it.startsWith("#") }.toSet()
+            }
+        assertEquals("the complete official standard inventory must be retained", 8105, standard.size)
+
+        val d = dict()
+        assertTrue("both dictionary assets must load successfully", d.loaded)
+        val available = PinyinSyllables.ALL.flatMap { d.singles(it) }.map { it.word }.toSet()
+        val missing = standard - available
+        assertTrue("standard characters missing from single lookup: ${missing.take(30)}", missing.isEmpty())
+        assertEquals("Unicode 17.0.0 character inventory", 44_357, available.size)
+    }
+
+    @Test
+    fun everySupplementaryReadingIsReachableAsASingleAndThroughT9() {
+        val entries = supplementaryEntries()
+        val d = dict()
+        for ((pinyin, readings) in entries.groupBy { it.pinyin }) {
+            assertTrue("$pinyin must be available to segmentation and the T9 picker", PinyinSyllables.isValid(pinyin))
+            val actualWords = d.singles(pinyin).map { it.word }.toSet()
+            val digitWords = d.exactDigits(T9Map.toDigits(pinyin)).map { it.word }.toSet()
+            for (entry in readings) {
+                assertEquals("${entry.word} must be one Unicode character", 1,
+                    entry.word.codePointCount(0, entry.word.length))
+                assertTrue("${entry.word} ($pinyin) missing from single lookup", entry.word in actualWords)
+                assertTrue("${entry.word} ($pinyin) missing from T9 lookup", entry.word in digitWords)
+            }
+        }
+    }
+
+    @Test
+    fun everydayAndNameCharactersAreNoLongerPhraseOnlyOrMissing() {
+        val d = dict()
+        for ((pinyin, word) in listOf(
+            "mao" to "猫", "ma" to "码", "you" to "邮", "xiang" to "箱",
+            "jian" to "剪", "lv" to "吕", "nv" to "女", "en" to "嗯",
+            "ting" to "婷", "xin" to "鑫", "yue" to "悦", "chen" to "辰",
+            "yu" to "瑜", "cen" to "岑", "chuai" to "踹", "chuo" to "戳",
+            "ei" to "诶", "lve" to "掠", "nve" to "疟", "biang" to "𰻝",
+        )) {
+            assertTrue("$word must be directly selectable for $pinyin", d.singles(pinyin).any { it.word == word })
+        }
+    }
+
+    @Test
+    fun commonPolyphonicCharactersKeepTheirModernReadings() {
+        val d = dict()
+        for ((word, readings) in listOf(
+            "行" to listOf("hang", "xing"),
+            "长" to listOf("chang", "zhang"),
+            "重" to listOf("chong", "zhong"),
+            "乐" to listOf("le", "yue"),
+            "单" to listOf("chan", "dan", "shan"),
+            "薄" to listOf("bao", "bo"),
+        )) {
+            for (pinyin in readings) {
+                assertTrue("$word must retain its $pinyin reading", d.singles(pinyin).any { it.word == word })
+            }
+        }
+    }
+
+    @Test
+    fun supplementaryFrequenciesDoNotReplaceCuratedEntries() {
+        assertTrue(supplementaryEntries().all { it.frequency in 1..99 })
+        val green = dict().exact("lv").single { it.word == "绿" }
+        assertEquals("the curated frequency must win over imported data", 3000, green.frequency)
     }
 
     @Test

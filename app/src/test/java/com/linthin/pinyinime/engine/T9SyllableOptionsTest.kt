@@ -3,23 +3,25 @@ package com.linthin.pinyinime.engine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.RuntimeEnvironment
-import org.robolectric.annotation.Config
 
 /**
- * T9 syllable-chain enumeration: every legal pinyin split of a digit
- * string (each digit key holds 3-4 letters — 96226 covers wo'cao,
- * wo'bao, yo'cao, yo'bao...). These power the "show all available
- * pinyin choices" chips on the T9 board.
+ * Bounded T9 syllable-chain enumeration. Short inputs preserve their legal
+ * alternatives; long ambiguous buffers must not enumerate exponential paths.
  */
-@RunWith(RobolectricTestRunner::class)
-@Config(manifest = Config.NONE)
 class T9SyllableOptionsTest {
 
     private fun engine() = PinyinEngine(
-        PinyinDictionary(RuntimeEnvironment.getApplication()),
+        object : DictionaryLookup {
+            private val index = PinyinIndex(listOf(
+                DictEntry("wo", "我", 25000), DictEntry("wo", "握", 2000),
+                DictEntry("bao", "包", 5000), DictEntry("bao", "报", 5500),
+                DictEntry("cao", "草", 4000), DictEntry("wocao", "卧槽", 30000)
+            ))
+            override fun exact(pinyin: String) = index.exact(pinyin)
+            override fun singles(pinyin: String) = index.singles(pinyin)
+            override fun prefix(pinyin: String, limit: Int) = index.prefix(pinyin, limit)
+            override val maxPinyinLength get() = index.maxPinyinLength
+        },
         object : UserScoreLookup {
             override fun score(word: String, pinyin: String): Int = 0
         }
@@ -57,18 +59,15 @@ class T9SyllableOptionsTest {
     }
 
     @Test
-    fun fallbackWordsUseDigitLengthsPerSyllable() {
+    fun fallbackWordsConsumeOnlyTheFirstSyllable() {
         val e = engine()
-        // wo'bao chain: first-syllable words (我) consume 2 digits (96),
-        // later-syllable words (保/报) consume the FULL digit buffer (5)
-        // — never 0 or a wrong mid-buffer offset.
+        // wo'bao: committing 我 must preserve 226; 报 cannot skip 我.
         val fallback = e.t9ChainFallbackWords("wo'bao")
         val wo = fallback.firstOrNull { it.pinyin == "wo" }
         assertTrue("first syllable (我) must be present", wo != null)
         assertEquals(2, wo!!.matchedLength)
-        val bao = fallback.firstOrNull { it.pinyin == "bao" }
-        assertTrue("second syllable (包/宝/报) must be present", bao != null)
-        assertEquals(5, bao!!.matchedLength)
+        assertTrue(fallback.none { it.pinyin == "bao" })
+        assertTrue(fallback.all { it.matchedLength == 2 })
     }
 
     @Test
@@ -86,5 +85,21 @@ class T9SyllableOptionsTest {
         assertTrue(many.isNotEmpty())
         assertEquals(many.map { it.replace("'", "") }.toSet().size, many.size)
         assertTrue(many.size <= 16)
+    }
+
+    @Test(timeout = 3000)
+    fun maximumLengthAmbiguousBufferHasBoundedWork() {
+        val input = "2".repeat(64)
+        val results = options(input)
+        assertEquals(24, results.size)
+        assertTrue(results.all { T9Map.toDigits(it.replace("'", "")) == input })
+    }
+
+    @Test
+    fun umlautAliasesDoNotUseTwoSyllableOptionSlots() {
+        val results = options("583")
+        assertTrue(results.contains("lve"))
+        assertTrue(results.none { it.contains("lue") })
+        assertEquals(results.distinct().size, results.size)
     }
 }

@@ -6,9 +6,10 @@
 
 | 功能 | 当前实现 |
 | --- | --- |
-| 26 键全拼 | 连续输入拼音、音节分隔、词语候选与整句组词 |
+| 26 键全拼 | 连续输入拼音、自动音节切分、词语候选与整句组词；完整拼音的同音字优先于未输入完的预测词 |
 | 九宫格拼音 | T9 数字序列解码、音节选择、词语与整句候选；布局可从工具面板或设置切换 |
-| 候选词 | 横向候选栏、首选词突出显示、展开候选网格；选择前缀词后保留剩余拼音 |
+| 候选词 | 横向候选栏和展开网格均支持滚动加载更多，每页 60 项；选择前缀词后保留剩余拼音和九宫格音节选择 |
+| 基础汉字 | 内置 Unicode Unihan 44,357 字补充库，覆盖全部 8,105 个通用规范汉字；支持常见多音字和姓名用字 |
 | 空格与回车 | 空格可选择首选词；有组合文本时回车提交原始输入，无组合文本时按输入框要求执行搜索、发送、下一项、完成或换行 |
 | 中英与大小写 | 中英切换、单次 Shift、大写锁定；中英文标点随模式变化 |
 | 数字与符号 | 独立数字键盘、电话键盘、两页符号；字母键盘可开启独立数字行 |
@@ -22,6 +23,8 @@
 | 输入框适配 | 按数字、电话、密码、邮件和网址等字段选择布局、输入方式和隐私规则 |
 
 剪贴板面板仅显示当前复制的文字，不保存剪贴板历史。工具面板与展开候选占用键盘区域，关闭后返回原来的键盘布局。
+
+`ü` 可用键盘上的 `v` 输入，例如 `nv` → 女、`lv` → 吕、`lve` → 略、`nve` → 虐；也兼容 `lue/nue`。同音字较多时，继续滚动候选栏或展开后的网格可查看后续候选。邮件主题与普通文本框一样支持中文输入。
 
 ## 首页与偏好设置
 
@@ -77,6 +80,7 @@ Windows / PowerShell 构建命令：
 - 单元测试：`app/build/reports/tests/testDebugUnitTest/index.html`
 - Android Lint：`app/build/reports/lint-results-debug.html`
 - 界面验收与运行证据：[docs/ui-verification.md](docs/ui-verification.md)
+- 输入正确性审核与本轮验证：[docs/input-correctness-review.md](docs/input-correctness-review.md)
 
 `test/ime_device_test.sh` 是已有的设备回归辅助脚本，包含安装和输入法切换操作，主要打印状态而非自动断言；新版界面的验证应结合验收清单完成。
 
@@ -109,13 +113,14 @@ app/src/main/
 │       ├── AppUi.kt                    # 应用界面基础样式与组件
 │       ├── SettingsActivity.kt         # 四类偏好设置
 │       └── settings/                   # 设置组件和键盘外观预览
-├── assets/dict/pinyin_dict.txt          # 内置离线词库
+├── assets/dict/pinyin_dict.txt          # 原有高频字词
+├── assets/dict/unihan_chars.txt         # Unicode 汉字补充库
 └── res/                                # 明暗主题、布局、文案和 Lucide 矢量图标
 ```
 
 ## 词库格式
 
-词库位于 `app/src/main/assets/dict/pinyin_dict.txt`，每行格式为：
+高频字词位于 `app/src/main/assets/dict/pinyin_dict.txt`，每行格式为：
 
 ```text
 pinyin 词语 词频
@@ -124,6 +129,8 @@ nihao 你好 9000
 
 以 `#` 或 `//` 开头的行为注释。可追加词条后重新构建安装。
 
+输入法同时加载 `unihan_chars.txt`，按规范化拼音和文字去重，保留较高词频。补充字库来自固定版本的 Unicode 17.0.0；生成脚本、字段选择、覆盖统计、摘要校验及授权见 [docs/dictionary-data.md](docs/dictionary-data.md)。补充数据包含汉字读音，词组预测仍使用高频词库、整句组词和本地学习。
+
 ## License
 
-学习与个人使用可自由修改。Lucide 图标的第三方授权见 [docs/licenses/Lucide.txt](docs/licenses/Lucide.txt)。
+学习与个人使用可自由修改。Lucide 图标的第三方授权见 [docs/licenses/Lucide.txt](docs/licenses/Lucide.txt)。Unicode 补充字库遵循 [Unicode License V3](docs/licenses/Unicode-3.0.txt)，许可证也随 APK 打包。

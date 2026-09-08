@@ -6,13 +6,27 @@ package com.linthin.pinyinime.engine
  */
 class PinyinIndex(entries: List<DictEntry>) {
 
-    private val byPinyin: Map<String, List<DictEntry>> = entries
+    // Merge spelling aliases before building either index. A bundled fallback
+    // must not duplicate or lower the frequency of an existing entry.
+    private val normalizedEntries = buildMap<Pair<String, String>, DictEntry> {
+        for (entry in entries) {
+            val pinyin = PinyinNormalizer.normalizeLetters(entry.pinyin)
+            if (pinyin.isEmpty() || entry.word.isEmpty()) continue
+            val key = pinyin to entry.word
+            val existing = get(key)
+            if (existing == null || entry.frequency > existing.frequency) {
+                put(key, entry.copy(pinyin = pinyin))
+            }
+        }
+    }.values.toList()
+
+    private val byPinyin: Map<String, List<DictEntry>> = normalizedEntries
         .groupBy { it.pinyin }
         .mapValues { (_, list) -> list.sortedByDescending { it.frequency } }
 
     /** Single-character entries per pinyin, for fallback candidates. */
-    private val singlesByPinyin: Map<String, List<DictEntry>> = entries
-        .filter { it.word.length == 1 }
+    private val singlesByPinyin: Map<String, List<DictEntry>> = normalizedEntries
+        .filter { it.word.codePointCount(0, it.word.length) == 1 }
         .groupBy { it.pinyin }
         .mapValues { (_, list) -> list.sortedByDescending { it.frequency } }
 
@@ -20,16 +34,16 @@ class PinyinIndex(entries: List<DictEntry>) {
     val maxPinyinLength: Int = byPinyin.keys.maxOfOrNull { it.length } ?: 0
 
     /** Entries grouped by their T9 digit sequence (e.g. "zhongguo" -> "94664486"). */
-    private val byDigits: Map<String, List<DictEntry>> = entries
+    private val byDigits: Map<String, List<DictEntry>> = normalizedEntries
         .groupBy { T9Map.toDigits(it.pinyin) }
         .mapValues { (_, list) -> list.sortedByDescending { it.frequency } }
 
     /** Length of the longest digit sequence. */
     val maxDigitLength: Int = byDigits.keys.maxOfOrNull { it.length } ?: 0
 
-    fun exact(pinyin: String): List<DictEntry> = byPinyin[pinyin].orEmpty()
+    fun exact(pinyin: String): List<DictEntry> = byPinyin[PinyinNormalizer.normalizeLetters(pinyin)].orEmpty()
 
-    fun singles(pinyin: String): List<DictEntry> = singlesByPinyin[pinyin].orEmpty()
+    fun singles(pinyin: String): List<DictEntry> = singlesByPinyin[PinyinNormalizer.normalizeLetters(pinyin)].orEmpty()
 
     fun exactDigits(digits: String): List<DictEntry> = byDigits[digits].orEmpty()
 
@@ -69,15 +83,16 @@ class PinyinIndex(entries: List<DictEntry>) {
      * is independent of the input order and of map iteration order.
      */
     fun prefix(pinyin: String, limit: Int): List<DictEntry> {
-        if (pinyin.isEmpty() || limit <= 0) return emptyList()
+        val normalized = PinyinNormalizer.normalizeLetters(pinyin)
+        if (normalized.isEmpty() || limit <= 0) return emptyList()
         val byWord = LinkedHashMap<String, DictEntry>()
-        for (e in exact(pinyin)) {
+        for (e in exact(normalized)) {
             val existing = byWord[e.word]
             if (existing == null || e.frequency > existing.frequency) byWord[e.word] = e
         }
         for ((key, list) in byPinyin) {
-            if (key == pinyin) continue
-            if (!key.startsWith(pinyin)) continue
+            if (key == normalized) continue
+            if (!key.startsWith(normalized)) continue
             for (e in list) {
                 val existing = byWord[e.word]
                 if (existing == null || e.frequency > existing.frequency) byWord[e.word] = e

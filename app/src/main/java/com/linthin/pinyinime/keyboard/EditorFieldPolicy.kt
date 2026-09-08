@@ -32,7 +32,6 @@ data class EditorFieldPolicy(
             )) || (cls == InputType.TYPE_CLASS_NUMBER && variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD)
             val chineseAllowed = !sensitive && cls == InputType.TYPE_CLASS_TEXT && variation !in setOf(
                 InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
-                InputType.TYPE_TEXT_VARIATION_EMAIL_SUBJECT,
                 InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS,
                 InputType.TYPE_TEXT_VARIATION_URI
             )

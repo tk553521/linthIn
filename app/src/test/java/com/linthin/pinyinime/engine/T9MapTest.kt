@@ -36,6 +36,14 @@ class T9MapTest {
     }
 
     @Test
+    fun umlautAndKeyboardVUseTheSameDigit() {
+        assertEquals('8', T9Map.digitOf('ü'))
+        assertEquals('8', T9Map.digitOf('Ü'))
+        assertEquals(T9Map.toDigits("lve"), T9Map.toDigits("lüe"))
+        assertEquals(T9Map.toDigits("nv"), T9Map.toDigits("nü"))
+    }
+
+    @Test
     fun toDigitsMapsWholePinyinStrings() {
         assertEquals("94664486", T9Map.toDigits("zhongguo"))
         assertEquals("64426", T9Map.toDigits("nihao"))

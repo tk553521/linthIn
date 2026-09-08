@@ -55,6 +55,17 @@ class EditorFieldPolicyTest {
         }
     }
 
+    @Test fun emailSubjectsAllowChineseWithEitherPreferredLayout() {
+        val type = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_SUBJECT
+        for (preferT9 in listOf(true, false)) {
+            val state = policy(type, t9 = preferT9)
+            assertTrue(state.chineseAllowed)
+            assertTrue(state.learningAllowed)
+            assertFalse(state.sensitive)
+            assertEquals(if (preferT9) KeyboardView.Board.T9 else KeyboardView.Board.LETTERS, state.board)
+        }
+    }
+
     @Test fun incognitoAndEditorPrivacyFlagsIndependentlyDisableLearning() {
         val incognito = policy(InputType.TYPE_CLASS_TEXT, incognito = true)
         assertFalse(incognito.learningAllowed)

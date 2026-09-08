@@ -6,7 +6,8 @@ import java.io.BufferedReader
 import java.io.InputStreamReader
 
 /**
- * Offline pinyin dictionary loaded from `assets/dict/pinyin_dict.txt`.
+ * Offline pinyin dictionary combining the curated vocabulary with the
+ * Unicode Unihan character dictionary in `assets/dict`.
  * Lookup logic lives in the JVM-pure [PinyinIndex] so it can be unit-tested.
  */
 class PinyinDictionary(context: Context) : DictionaryLookup {
@@ -28,20 +29,22 @@ class PinyinDictionary(context: Context) : DictionaryLookup {
     private fun load(context: Context) {
         try {
             val entries = mutableListOf<DictEntry>()
-            context.assets.open("dict/pinyin_dict.txt").use { input ->
-                BufferedReader(InputStreamReader(input, Charsets.UTF_8)).use { reader ->
-                    var line: String?
-                    while (reader.readLine().also { line = it } != null) {
-                        val raw = line?.trim() ?: continue
-                        if (raw.isEmpty() || raw.startsWith("#") || raw.startsWith("//")) continue
-                        val parts = raw.split(Regex("\\s+"))
-                        if (parts.size < 2) continue
-                        val pinyin = parts[0].lowercase()
-                        val word = parts[1]
-                        val freq = parts.getOrNull(2)?.toIntOrNull() ?: 1
-                        if (!pinyin.all { it in 'a'..'z' }) continue
-                        if (word.isEmpty()) continue
-                        entries += DictEntry(pinyin, word, freq)
+            for (asset in DICTIONARY_ASSETS) {
+                context.assets.open(asset).use { input ->
+                    BufferedReader(InputStreamReader(input, Charsets.UTF_8)).use { reader ->
+                        var line: String?
+                        while (reader.readLine().also { line = it } != null) {
+                            val raw = line?.trim() ?: continue
+                            if (raw.isEmpty() || raw.startsWith("#") || raw.startsWith("//")) continue
+                            val parts = raw.split(WHITESPACE)
+                            if (parts.size < 2) continue
+                            val pinyin = parts[0].lowercase()
+                            val word = parts[1]
+                            val freq = parts.getOrNull(2)?.toIntOrNull() ?: 1
+                            if (!pinyin.all { it in 'a'..'z' }) continue
+                            if (word.isEmpty()) continue
+                            entries += DictEntry(pinyin, word, freq)
+                        }
                     }
                 }
             }
@@ -72,5 +75,7 @@ class PinyinDictionary(context: Context) : DictionaryLookup {
 
     companion object {
         private const val TAG = "PinyinDictionary"
+        private val WHITESPACE = Regex("\\s+")
+        private val DICTIONARY_ASSETS = listOf("dict/pinyin_dict.txt", "dict/unihan_chars.txt")
     }
 }

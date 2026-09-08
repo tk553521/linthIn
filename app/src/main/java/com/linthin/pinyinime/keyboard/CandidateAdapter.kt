@@ -15,8 +15,8 @@ class CandidateAdapter(
     private val onClick: (Candidate) -> Unit
 ) : ListAdapter<Candidate, CandidateAdapter.VH>(CandidateDiff) {
 
-    fun submit(list: List<Candidate>) {
-        submitList(list.toList())
+    fun submit(list: List<Candidate>, onCommitted: (() -> Unit)? = null) {
+        submitList(list.toList()) { onCommitted?.invoke() }
     }
 
     // The first candidate has a different visual role. Keeping it as its own

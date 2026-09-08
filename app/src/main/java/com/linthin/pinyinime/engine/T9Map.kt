@@ -30,7 +30,7 @@ object T9Map {
      * returned unchanged.
      */
     fun digitOf(ch: Char): Char {
-        val lower = ch.lowercaseChar()
+        val lower = ch.lowercaseChar().let { if (it == 'ü') 'v' else it }
         return CHAR_TO_DIGIT[lower] ?: ch
     }
 

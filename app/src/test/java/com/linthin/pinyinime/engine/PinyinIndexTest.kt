@@ -91,6 +91,35 @@ class PinyinIndexTest {
         assertEquals(listOf("把", "吧", "爸"), index.singles("ba").map { it.word })
     }
 
+    @Test
+    fun spellingAliasesShareAllIndexesAndKeepExistingFrequency() {
+        val index = PinyinIndex(listOf(
+            DictEntry("lue", "略", 2000),
+            DictEntry("lve", "略", 100),
+            DictEntry("lve", "掠", 150),
+            DictEntry("nve", "虐", 1000)
+        ))
+        assertEquals(listOf("略", "掠"), index.exact("lue").map { it.word })
+        assertEquals(index.exact("lue"), index.exact("lve"))
+        assertEquals(index.singles("lüe"), index.singles("lve"))
+        assertEquals(2000, index.exact("lve").first().frequency)
+        assertEquals(index.prefix("lve", 20), index.prefix("lue", 20))
+        assertEquals(listOf("略", "掠"), index.exactDigits("583").map { it.word })
+        assertEquals("虐", index.exact("nue").single().word)
+    }
+
+    @Test
+    fun supplementaryHanCharactersRemainSingleCharacterFallbacks() {
+        val nameCharacter = String(Character.toChars(0x20BB7)) // 𠮷
+        val index = PinyinIndex(listOf(
+            DictEntry("ji", nameCharacter, 100),
+            DictEntry("jixiang", nameCharacter + "祥", 200)
+        ))
+        assertEquals(listOf(nameCharacter), index.singles("ji").map { it.word })
+        assertTrue(index.singles("jixiang").isEmpty())
+        assertEquals(nameCharacter, index.exactDigits("54").single().word)
+    }
+
     // ---- T9 digit lookups ----
 
     private val t9Entries = listOf(

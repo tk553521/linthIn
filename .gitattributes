@@ -1,0 +1,7 @@
+# Generated Unicode data and hashes must stay byte-identical on every platform.
+app/src/main/assets/dict/unihan_chars.txt text eol=lf
+app/src/main/assets/dict/UNICODE-LICENSE.txt text eol=lf
+app/src/test/resources/dict/unihan_standard_chars.txt text eol=lf
+docs/dictionary-sources.json text eol=lf
+docs/licenses/Unicode-3.0.txt text eol=lf
+tools/generate_unihan_dict.py text eol=lf

@@ -58,13 +58,13 @@ class SentenceComposer(
     )
 
     /**
-     * Whole-sentence composition for full-pinyin input. The buffer is
-     * segmented on the fly into valid syllable prefixes; dictionary words
-     * are matched against accumulated syllable strings.
+     * Whole-sentence composition for full-pinyin input. Every dictionary
+     * key covering an input substring can form an edge, including words
+     * whose syllable split differs from a greedy longest-syllable split.
      */
     fun composePinyin(raw: String, limit: Int = DEFAULT_LIMIT): List<Sentence> {
-        val input = raw.lowercase().filter { it in 'a'..'z' }
-        if (input.isEmpty()) return emptyList()
+        val input = PinyinNormalizer.normalizeLetters(raw)
+        if (input.isEmpty() || limit <= 0) return emptyList()
 
         val edges = buildPinyinEdges(input)
         return compose(input, edges, limit) { tail ->
@@ -78,7 +78,7 @@ class SentenceComposer(
      */
     fun composeT9(digits: String, limit: Int = DEFAULT_LIMIT): List<Sentence> {
         val input = digits.filter { it in '0'..'9' }
-        if (input.isEmpty()) return emptyList()
+        if (input.isEmpty() || limit <= 0) return emptyList()
 
         val edges = buildT9Edges(input)
         return compose(input, edges, limit) { tail ->
@@ -97,11 +97,9 @@ class SentenceComposer(
             val acc = StringBuilder()
             var j = i
             while (j < input.length && acc.length < maxKey) {
-                val syllable = longestSyllablePrefix(input, j) ?: break
-                acc.append(syllable)
-                j += syllable.length
-                if (acc.length > maxKey) break
-                addExactEdges(edges[i], input, i, j, acc.toString()) { it.pinyin }
+                acc.append(input[j])
+                j++
+                addExactEdges(edges[i], input, i, j, acc.toString())
             }
         }
         return edges
@@ -117,7 +115,7 @@ class SentenceComposer(
                 acc.append(input[j])
                 j++
                 if (acc.length > maxKey) break
-                addExactEdges(edges[i], input, i, j, acc.toString()) { it.pinyin }
+                addExactEdges(edges[i], input, i, j, acc.toString())
             }
         }
         return edges
@@ -133,8 +131,7 @@ class SentenceComposer(
         input: String,
         from: Int,
         to: Int,
-        key: String,
-        digitsOf: (DictEntry) -> String
+        key: String
     ) {
         val entries = if (key.first() in '0'..'9' && input[from] in '0'..'9') {
             dictionary.exactDigits(key)
@@ -365,18 +362,11 @@ class SentenceComposer(
         return key.startsWith(tail)
     }
 
-    private fun longestSyllablePrefix(input: String, from: Int): String? {
-        val max = minOf(PinyinSyllables.MAX_LEN, input.length - from)
-        for (len in max downTo 1) {
-            val sub = input.substring(from, from + len)
-            if (PinyinSyllables.isValid(sub)) return sub
-        }
-        return null
-    }
-
     private fun weightOf(entry: DictEntry): Double {
-        val boosted = entry.frequency + userScore.score(entry.word, entry.pinyin) * 50
-        return ln((boosted + 1).toDouble()) + WORD_BONUS * (entry.word.length - 1)
+        val boosted = (entry.frequency.toLong() + userScore.score(entry.word, entry.pinyin).toLong() * 50)
+            .coerceAtLeast(0)
+        val characters = entry.word.codePointCount(0, entry.word.length)
+        return ln(boosted + 1.0) + WORD_BONUS * (characters - 1)
     }
 
     /**

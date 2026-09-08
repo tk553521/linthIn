@@ -30,6 +30,7 @@ import com.linthin.pinyinime.engine.Candidate
 import com.linthin.pinyinime.engine.ClipboardCore
 import com.linthin.pinyinime.engine.PinyinDictionary
 import com.linthin.pinyinime.engine.PinyinEngine
+import com.linthin.pinyinime.engine.PinyinNormalizer
 import com.linthin.pinyinime.engine.SentenceComposer
 import com.linthin.pinyinime.engine.T9Map
 import com.linthin.pinyinime.engine.UserDictionary
@@ -111,6 +112,12 @@ class PinyinImeService : InputMethodService(),
     private var userPhrases: UserPhrases? = null
 
     private var candidates: List<Candidate> = emptyList()
+    private var leadingCandidates: List<Candidate> = emptyList()
+    private var candidateLimit = CANDIDATE_PAGE_SIZE
+    private var hasMoreCandidates = false
+    private var candidatePageScheduled = false
+    private var candidateGeneration = 0L
+    private var candidateCommitInProgress = false
     private var chineseMode: Boolean = true
     private var shiftOn: Boolean = false
     private var capsLock: Boolean = false
@@ -133,6 +140,9 @@ class PinyinImeService : InputMethodService(),
     companion object {
         /** Upper bound for the raw pinyin buffer to keep typing responsive. */
         private const val MAX_COMPOSING_LENGTH = 64
+
+        private const val CANDIDATE_PAGE_SIZE = 60
+        private const val CANDIDATE_PREFETCH_DISTANCE = 8
 
         /** Cap for whole-field copy snapshots (before/after cursor halves). */
         private const val MAX_FIELD_SNAPSHOT = 100_000
@@ -228,6 +238,7 @@ class PinyinImeService : InputMethodService(),
         candidateList?.apply {
             layoutManager = LinearLayoutManager(this@PinyinImeService, RecyclerView.HORIZONTAL, false)
             adapter = stripAdapter
+            addOnScrollListener(candidatePagingListener())
         }
         candidateGrid?.apply {
             layoutManager = GridLayoutManager(inputUiContext, 4).apply {
@@ -243,6 +254,7 @@ class PinyinImeService : InputMethodService(),
                 }
             }
             adapter = gridAdapter
+            addOnScrollListener(candidatePagingListener())
         }
 
         expandBtn?.setOnClickListener { toggleGrid() }
@@ -317,9 +329,8 @@ class PinyinImeService : InputMethodService(),
         keyboardView?.phoneMode = fieldPolicy().phone
         applyKeyboardPreferences()
         keyboardView?.chineseMode = chineseMode
-        // New editor: a lock from the previous field must never survive
-        // (privacy: stale pinyin chips over a fresh, possibly sensitive field).
-        releaseT9Chain()
+        // onStartInput clears state for a new editor. Reopening this same
+        // composition must retain its selected syllables and candidate pages.
         updateT9SyllableUi()
         updateCandidatesUi()
         updateComposingUi()
@@ -349,6 +360,9 @@ class PinyinImeService : InputMethodService(),
     override fun onUpdateSelection(oldSelStart: Int, oldSelEnd: Int, newSelStart: Int, newSelEnd: Int,
                                    candidatesStart: Int, candidatesEnd: Int) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        // Some editors report selection changes synchronously even inside a batch edit.
+        // Replacing a prefix and installing its remainder is one IME operation.
+        if (candidateCommitInProgress) return
         // Editors can clear their text or move the caret without sending a key to the IME.
         if (composing.isNotEmpty() &&
             (newSelStart != candidatesEnd || newSelEnd != candidatesEnd || candidatesStart < 0)) {
@@ -1029,8 +1043,8 @@ class PinyinImeService : InputMethodService(),
             scroll?.visibility = View.GONE
             return
         }
-        val options = runCatching { engine.t9SyllableOptions(raw) }
-            .getOrDefault(emptyList())
+        val options = (listOfNotNull(selectedT9Chain) +
+            runCatching { engine.t9SyllableOptions(raw) }.getOrDefault(emptyList())).distinct()
         if (options.isEmpty()) {
             bar.removeAllViews()
             scroll?.visibility = View.GONE
@@ -1082,6 +1096,7 @@ class PinyinImeService : InputMethodService(),
         (v * resources.displayMetrics.density).toInt()
 
     private fun refreshCandidates() {
+        resetCandidatePages()
         if (composing.isEmpty()) {
             candidates = emptyList()
             releaseT9Chain()
@@ -1100,6 +1115,7 @@ class PinyinImeService : InputMethodService(),
         }
         val raw = composing.toString()
         val isT9 = keyboardView?.board == KeyboardView.Board.T9
+        val lockedChain = selectedT9Chain?.takeIf { isT9 }
 
         // Layer 0 — remembered sentences: an exact previous match for this
         // very key sequence comes back first (长句/高频句记忆). The memory
@@ -1107,16 +1123,20 @@ class PinyinImeService : InputMethodService(),
         var combined: List<Candidate> = emptyList()
         val phraseKey = phraseKeyFor(raw)
         var phrases = if (learningAllowed) {
-            userPhrases?.lookup(phraseKey)
+            // Filter before paging: the first few T9 collisions may all spell
+            // something different from the explicitly typed pinyin.
+            userPhrases?.lookup(phraseKey, Int.MAX_VALUE)
         } else {
             null
         }
         // A locked chain narrows remembered phrases too (wo'bao must not
         // recall 我草/wocao phrases).
-        val chainPinyinEarly = selectedT9Chain?.replace("'", "")
-        if (isT9 && chainPinyinEarly != null && !phrases.isNullOrEmpty()) {
+        val requestedPinyin = if (isT9) lockedChain?.let(PinyinNormalizer::normalizeLetters)
+            else PinyinNormalizer.normalizeLetters(raw)
+        if (requestedPinyin != null && !phrases.isNullOrEmpty()) {
             phrases = phrases.filter { p ->
-                p.pinyin.replace("'", "") == chainPinyinEarly
+                PinyinNormalizer.normalizeLetters(p.pinyin) == requestedPinyin &&
+                    (lockedChain == null || engine.matchesSyllableChain(p.text, lockedChain))
             }
         }
         if (!phrases.isNullOrEmpty()) {
@@ -1141,42 +1161,27 @@ class PinyinImeService : InputMethodService(),
                 matchedLength = s.matchedLength
             )
         }
-        val allWordCandidates = if (isT9) engine.searchT9(raw) else engine.search(raw)
-        // When the user locked a T9 pinyin chain (e.g. wo'bao), the word
-        // list filters to that chain's pinyin. If the chain spells no
-        // dictionary word, fall back to the per-syllable single-char words
-        // (我 + 包/宝/报...) — never an empty candidate list.
-        val chainPinyin = selectedT9Chain?.replace("'", "")
-        val wordCandidates = if (isT9 && chainPinyin != null) {
-            val filtered = allWordCandidates.filter {
-                it.pinyin.replace("'", "") == chainPinyin
-            }
-            when {
-                filtered.isNotEmpty() -> filtered
-                else -> runCatching { engine.t9ChainFallbackWords(selectedT9Chain!!) }
-                    .getOrDefault(emptyList())
-                    .ifEmpty { allWordCandidates }
-            }
-        } else {
-            allWordCandidates
-        }
+        val chainPinyin = lockedChain?.let(PinyinNormalizer::normalizeLetters)
         // Sentence layer obeys the same lock: a locked chain hides
         // sentences spelling a different chain (wo'bao must not surface
         // 卧槽/我操).
-        val filteredSentenceCandidates = if (isT9 && chainPinyin != null) {
-            sentenceCandidates.filter { it.pinyin.replace("'", "") == chainPinyin }
+        val filteredSentenceCandidates = if (lockedChain != null && chainPinyin != null) {
+            sentenceCandidates.filter {
+                PinyinNormalizer.normalizeLetters(it.pinyin) == chainPinyin &&
+                    engine.matchesSyllableChain(it.word, lockedChain)
+            }
         } else {
             sentenceCandidates
         }
         // Remembered first, then full-coverage sentence paths, then
         // word-level fallbacks — memory never hides dictionary candidates.
-        combined = mergeCandidates(
+        leadingCandidates = mergeCandidates(
             combined,
             filteredSentenceCandidates.filter { it.matchedLength >= raw.length } +
                 filteredSentenceCandidates.filterNot { it.matchedLength >= raw.length },
-            wordCandidates
+            emptyList()
         )
-        candidates = combined
+        updateCandidatePage()
 
         val display = if (prefs.showComposing) {
             if (isT9 && selectedT9Chain != null) {
@@ -1194,6 +1199,66 @@ class PinyinImeService : InputMethodService(),
         updateComposingUi(display)
         updateT9SyllableUi()
         updateCandidatesUi()
+        candidateList?.scrollToPosition(0)
+        candidateGrid?.scrollToPosition(0)
+    }
+
+    private fun resetCandidatePages() {
+        candidateGeneration++
+        candidatePageScheduled = false
+        candidateLimit = CANDIDATE_PAGE_SIZE
+        hasMoreCandidates = false
+        leadingCandidates = emptyList()
+    }
+
+    /** Fetch the locked pinyin before applying a limit, so rare homophones remain reachable. */
+    private fun updateCandidatePage() {
+        val raw = composing.toString()
+        val chain = selectedT9Chain
+        val queryLimit = candidateLimit + 1
+        val words = when {
+            keyboardView?.board != KeyboardView.Board.T9 -> engine.search(raw, queryLimit)
+            chain != null -> engine.searchT9Chain(raw, chain, queryLimit)
+            else -> engine.searchT9(raw, queryLimit)
+        }
+        val available = mergeCandidates(leadingCandidates, emptyList(), words)
+        hasMoreCandidates = available.size > candidateLimit
+        candidates = available.take(candidateLimit)
+    }
+
+    /** Paging changes the visible list only; it must not reset the editor's composing span. */
+    private fun loadMoreCandidates() {
+        if (!hasMoreCandidates || composing.isEmpty() || sensitiveInput) return
+        candidateLimit += CANDIDATE_PAGE_SIZE
+        updateCandidatePage()
+        updateCandidatesUi(preserveScroll = true)
+    }
+
+    private fun candidatePagingListener() = object : RecyclerView.OnScrollListener() {
+        override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+            scheduleCandidatePage(recyclerView)
+        }
+
+        override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
+            if (newState == RecyclerView.SCROLL_STATE_IDLE) scheduleCandidatePage(recyclerView)
+        }
+    }
+
+    private fun scheduleCandidatePage(recyclerView: RecyclerView) {
+        if (!hasMoreCandidates || candidatePageScheduled) return
+        val layout = recyclerView.layoutManager as? LinearLayoutManager ?: return
+        val count = recyclerView.adapter?.itemCount ?: return
+        // A pending ListAdapter diff still displays the previous query's items.
+        if (count == 0 || count != candidates.size ||
+            layout.findLastVisibleItemPosition() < count - CANDIDATE_PREFETCH_DISTANCE) return
+        candidatePageScheduled = true
+        val generation = candidateGeneration
+        // RecyclerView may invoke onScrolled during layout; submit the next list afterwards.
+        recyclerView.post {
+            if (generation != candidateGeneration) return@post
+            candidatePageScheduled = false
+            loadMoreCandidates()
+        }
     }
 
     /** Merges candidate layers, keeping the first (strongest) per text. */
@@ -1214,52 +1279,61 @@ class PinyinImeService : InputMethodService(),
      *  buffer's digit mapping on the letter board (shared memory space). */
     private fun phraseKeyFor(buffer: String): String =
         if (keyboardView?.board == KeyboardView.Board.T9) buffer
-        else T9Map.toDigits(buffer)
+        else T9Map.toDigits(PinyinNormalizer.normalizeLetters(buffer))
 
     private fun commitCandidate(candidate: Candidate) {
         // A DiffUtil update may finish after the editor or composing buffer changed.
         if (composing.isEmpty() || sensitiveInput || candidate !in candidates) return
+        val ic = currentInputConnection ?: return
         val word = candidate.word
-        val matched = candidate.matchedLength.coerceIn(1, composing.length)
+        val raw = composing.toString()
+        val matched = candidate.matchedLength.coerceIn(1, raw.length)
+        val remainingChain = remainingT9Chain(selectedT9Chain, matched)
 
-        // Replace the entire active composing span with the chosen word.
-        if (!commitComposing(word)) {
-            // No input connection; do not learn, do not touch internal state.
-            return
-        }
-        releaseT9Chain()
-        // Only learn after a successful commit, and never for sensitive fields.
-        if (learningAllowed) {
-            userDictionary.boost(word, candidate.pinyin)
-            // Whole-sentence/multi-char commits are memorized under their
-            // digit sequence, so the same key sequence recalls the sentence
-            // first next time (长句记忆). Both boards map to digits so the
-            // memory is shared. Two gates:
-            //  - word.length >= 2: single chars stay with the word engine
-            //  - matched >= composing.length: only fully-consumed buffers
-            //    align the key with the committed text — committing a
-            //    prefix (e.g. 我想吃饭 from 我想吃饭了) leaves a remainder
-            //    whose digits would otherwise be misattributed.
-            val digits = phraseKeyFor(composing.toString())
-            if (word.length >= 2 &&
-                matched >= composing.length &&
-                digits.length >= UserPhraseCore.MIN_KEY_DIGITS
-            ) {
-                val learnedPinyin = candidate.pinyin.replace("'", "")
-                userPhrases?.learn(digits, learnedPinyin, word)
-                userPhrases?.schedulePersist()
+        candidateCommitInProgress = true
+        ic.beginBatchEdit()
+        try {
+            // Replace the active composing span and install the unconsumed suffix
+            // atomically; an intermediate selection callback must not clear it.
+            if (!ic.commitText(word, 1)) return
+            if (learningAllowed) {
+                userDictionary.boost(word, candidate.pinyin)
+                val digits = phraseKeyFor(raw)
+                // A prefix selection must not teach the whole sequence as that prefix.
+                if (word.codePointCount(0, word.length) >= 2 && matched >= raw.length &&
+                    digits.length >= UserPhraseCore.MIN_KEY_DIGITS) {
+                    val learnedPinyin = PinyinNormalizer.normalizeLetters(candidate.pinyin)
+                    userPhrases?.learn(digits, learnedPinyin, word)
+                    userPhrases?.schedulePersist()
+                }
             }
-        }
 
-        if (matched >= composing.length) {
-            // Nothing left: clear memory + UI only (the editor already holds the word).
-            clearInternalComposingState()
-        } else {
-            // Consume the matched prefix and re-compose the remaining pinyin.
-            composing.delete(0, matched)
-            refreshCandidates()
+            if (matched >= raw.length) {
+                clearInternalComposingState()
+            } else {
+                composing.delete(0, matched)
+                selectedT9Chain = remainingChain
+                refreshCandidates()
+            }
+            collapseGrid()
+        } finally {
+            candidateCommitInProgress = false
+            ic.endBatchEdit()
         }
-        collapseGrid()
+    }
+
+    /** Keep the unconsumed syllables of a lock after selecting its prefix. */
+    private fun remainingT9Chain(chain: String?, consumed: Int): String? {
+        val syllables = chain?.split('\'') ?: return null
+        var length = 0
+        for ((index, syllable) in syllables.withIndex()) {
+            length += T9Map.toDigits(PinyinNormalizer.normalizeLetters(syllable)).length
+            if (length == consumed) {
+                return syllables.drop(index + 1).joinToString("'").takeIf { it.isNotEmpty() }
+            }
+            if (length > consumed) return null
+        }
+        return null
     }
 
     /**
@@ -1291,6 +1365,7 @@ class PinyinImeService : InputMethodService(),
 
     /** Clears only in-memory composing state; never touches the editor. */
     private fun clearInternalComposingState() {
+        resetCandidatePages()
         composing.clear()
         candidates = emptyList()
         releaseT9Chain()
@@ -1326,11 +1401,13 @@ class PinyinImeService : InputMethodService(),
             tv.visibility = View.VISIBLE
             // A locked T9 chain shows as the chosen pinyin; otherwise the
             // raw buffer is formatted with syllable separators.
-            tv.text = overrideText ?: engine.formatComposing(composing.toString())
+            tv.text = overrideText
+                ?: selectedT9Chain?.takeIf { keyboardView?.board == KeyboardView.Board.T9 }
+                ?: engine.formatComposing(composing.toString())
         }
     }
 
-    private fun updateCandidatesUi() {
+    private fun updateCandidatesUi(preserveScroll: Boolean = false) {
         if (sensitiveInput) {
             candidates = emptyList()
         }
@@ -1348,11 +1425,36 @@ class PinyinImeService : InputMethodService(),
         }
         candidateBar?.visibility = if (activeTool == null) View.VISIBLE else View.GONE
         toolbar?.visibility = if (activeTool == null) View.GONE else View.VISIBLE
-        stripAdapter?.submit(candidates)
-        gridAdapter?.submit(candidates)
+        submitCandidateList(stripAdapter, candidateList, preserveScroll)
+        submitCandidateList(gridAdapter, candidateGrid, preserveScroll)
         updateBodyVisibility()
         updateClipboardSuggestion()
         updateExpandButton()
+    }
+
+    private fun submitCandidateList(adapter: CandidateAdapter?, view: RecyclerView?, preserveScroll: Boolean) {
+        if (adapter == null) return
+        if (!preserveScroll || view == null) {
+            adapter.submit(candidates)
+            return
+        }
+        val generation = candidateGeneration
+        adapter.submit(candidates) {
+            if (generation != candidateGeneration) return@submit
+            val layout = view.layoutManager as? LinearLayoutManager ?: return@submit
+            val anchor = layout.findViewByPosition(layout.findFirstVisibleItemPosition()) ?: return@submit
+            val word = (view.getChildViewHolder(anchor) as? CandidateAdapter.VH)?.tv?.text?.toString()
+            val position = adapter.currentList.indexOfFirst { it.word == word }
+            if (position < 0) return@submit
+            val offset = if (layout.orientation == RecyclerView.HORIZONTAL) {
+                layout.getDecoratedLeft(anchor) - view.paddingLeft
+            } else {
+                layout.getDecoratedTop(anchor) - view.paddingTop
+            }
+            // Capture at diff commit, after any intervening user scroll. GridLayoutManager
+            // can otherwise move an existing row when new rows are appended at its end.
+            layout.scrollToPositionWithOffset(position, offset)
+        }
     }
 
     /** Keeps chevron icon, content description and activated state in sync. */

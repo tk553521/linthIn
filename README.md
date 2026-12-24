@@ -133,4 +133,4 @@ nihao 你好 9000
 
 ## License
 
-学习与个人使用可自由修改。Lucide 图标的第三方授权见 [docs/licenses/Lucide.txt](docs/licenses/Lucide.txt)。Unicode 补充字库遵循 [Unicode License V3](docs/licenses/Unicode-3.0.txt)，许可证也随 APK 打包。
+本项目原创代码采用 [MITNC-1.0](./LICENSE) 许可。Lucide 图标的第三方授权见 [docs/licenses/Lucide.txt](docs/licenses/Lucide.txt)。Unicode 补充字库遵循 [Unicode License V3](docs/licenses/Unicode-3.0.txt)，许可证也随 APK 打包。
